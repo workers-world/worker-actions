@@ -46,7 +46,7 @@ test('workflow YAML must not call unsupported matches()', () => {
   assert.deepEqual(all, [], `unsupported matches() in workflows:\n${all.join('\n')}`);
 });
 
-test('worker-ci pure-dev-gate bash pattern stays aligned with PURE_DEV_BRANCH_BASH_RE', () => {
+test('worker-ci pure-destin-gate bash pattern stays aligned with PURE_DEV_BRANCH_BASH_RE', () => {
   const source = fs.readFileSync(path.join(workflowsDir, 'worker-ci.yml'), 'utf8');
   assert.match(
     source,
@@ -54,14 +54,14 @@ test('worker-ci pure-dev-gate bash pattern stays aligned with PURE_DEV_BRANCH_BA
       String.raw`\[\[ "\$\{BRANCH\}" =~ ${PURE_DEV_BRANCH_BASH_RE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \]\]`,
     ),
   );
-  assert.match(source, /pure-dev-gate:/);
+  assert.match(source, /pure-destin-gate:/);
   assert.doesNotMatch(source, /^\s+if:.*\bmatches\s*\(/m);
 });
 
 const CRITICAL_RUNS_ON_JOBS = [
   {
     file: 'worker-ci.yml',
-    patterns: ['pure-dev-gate:', 'push-admission:', 'builds-correctness-gate:', 'ci-summary:'],
+    patterns: ['pure-destin-gate:', 'push-admission:', 'builds-correctness-gate:', 'ci-summary:'],
   },
   {
     file: 'worker-ensure-release-pr.yml',
