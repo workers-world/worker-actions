@@ -1,0 +1,143 @@
+name: Worker CI transient rematch
+
+# 对同一 workflow run（同一 head SHA）在已知瞬时注解下自动 gh run rerun。
+# workflow_call：由 worker-ci 在门禁 failure 后触发；消费者须 pin 含本文件的 actions tag 后生效。
+on:
+  workflow_call:
+    inputs:
+      head_sha:
+        description: PR head commit SHA（与 run 一致，用于日志）
+        type: string
+        required: true
+      verify_result:
+        type: string
+        default: skipped
+      workflow_lint_result:
+        type: string
+        default: skipped
+      qodana_result:
+        type: string
+        default: skipped
+      builds_gate_result:
+        type: string
+        default: skipped
+      actions_bundle_ref:
+        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.71）
+        type: string
+        default: actions/v0.2.71
+    secrets:
+      GHA_TOKEN:
+        description: 跨仓 checkout worker-actions（未传则用 GITHUB_TOKEN）
+        required: false
+
+permissions: {}
+
+jobs:
+  rematch:
+    if: |
+      contains(fromJSON('["failure"]'), inputs.verify_result) ||
+      contains(fromJSON('["failure"]'), inputs.workflow_lint_result) ||
+      contains(fromJSON('["failure"]'), inputs.qodana_result) ||
+      contains(fromJSON('["failure"]'), inputs.builds_gate_result)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Checkout worker-actions tools
+        uses: actions/checkout@v4
+        with:
+          repository: workers-world/worker-actions
+          ref: ${{ inputs.actions_bundle_ref }}
+          token: ${{ secrets.GHA_TOKEN || github.token }}
+          path: .ww-gha
+          fetch-depth: 1
+
+      - name: Collect run annotations
+        id: ann
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node .ww-gha/tools/gh-run-annotations.mjs > /tmp/ann.txt
+          {
+            echo "text<<ANN_EOF"
+            cat /tmp/ann.txt
+            echo "ANN_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Maybe rerun workflow (transient only, cap + backoff)
+        working-directory: .ww-gha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANNOTATIONS: ${{ steps.ann.outputs.text }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          VERIFY: ${{ inputs.verify_result }}
+          LINT: ${{ inputs.workflow_lint_result }}
+          QODANA: ${{ inputs.qodana_result }}
+          BUILDS: ${{ inputs.builds_gate_result }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import {
+            evaluateTransientRematch,
+            MAX_REMATCH_ATTEMPTS,
+            rematchSleepMsBeforeRerun,
+          } from './tools/lib/transient-ci-rematch.mjs';
+
+          const annotations = process.env.ANNOTATIONS ?? '';
+          const runAttempt = Number(process.env.RUN_ATTEMPT || '1');
+          let msSincePrevious = null;
+          if (runAttempt > 1) {
+            try {
+              const json = execFileSync(
+                'gh',
+                ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.run_started_at'],
+                { encoding: 'utf8' },
+              ).trim();
+              msSincePrevious = Date.now() - Date.parse(json);
+            } catch {
+              msSincePrevious = null;
+            }
+          }
+
+          const decision = evaluateTransientRematch({
+            annotations,
+            runAttempt,
+            msSincePreviousAttempt: msSincePrevious,
+          });
+
+          const summary = [
+            '## transient rematch',
+            '',
+            '| field | value |',
+            '|---|---|',
+            `| head_sha | \`${process.env.HEAD_SHA}\` |`,
+            `| run_id | ${process.env.RUN_ID} |`,
+            `| run_attempt | ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS} |`,
+            `| verify/lint/qodana/builds | ${process.env.VERIFY} / ${process.env.LINT} / ${process.env.QODANA} / ${process.env.BUILDS} |`,
+            `| decision | **${decision.reason}** (rematch=${decision.rematch}) |`,
+          ].join('\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+
+          if (!decision.rematch) {
+            console.log(`Skip rerun: ${decision.reason}`);
+            process.exit(0);
+          }
+
+          const sleepMs = rematchSleepMsBeforeRerun(runAttempt);
+          if (sleepMs > 0) {
+            console.log(`Backoff sleep ${sleepMs}ms before gh run rerun`);
+            await new Promise((r) => setTimeout(r, sleepMs));
+          }
+
+          execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
+          console.log('Triggered gh run rerun --failed');
+          EOF

@@ -2,6 +2,7 @@ name: Worker CI failure PR comment
 
 # **What**: verify / qodana / workflow-lint 失败时在 Release PR 上贴结构化摘要。
 # **Why**: 邮件 notify-blocked 仅在 merge 失败路径；本 job 在门禁失败时立即给 PR 可见反馈。
+# **Rematch**: worker-ci 紧随其后调用 worker-ci-transient-rematch.yml（已知瞬时注解 + cap/backoff）。
 # **Who**: 同仓 Release PR（dev_* → master）。
 #
 # Caller（嵌在 worker-ci）：

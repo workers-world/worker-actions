@@ -174,7 +174,8 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: "@workers-world"
           # self-hosted 上 Post setup-node 写 npm cache 曾占 verify 墙钟 ~2/3（#213 Phase A+）；托管 runner 保留 tarball cache
-          cache: ${{ env.VERIFY_ON_SELF_HOSTED == 'true' && false || 'npm' }}
+          # 勿写 `== 'true' && false || 'npm'`（false 为假，表达式恒落到 'npm'）
+          cache: ${{ env.VERIFY_ON_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: ${{ inputs.working_directory == '.' && 'package-lock.json' || format('{0}/package-lock.json', inputs.working_directory) }}
 
       # #221 R6 Axis A：托管 runner 恢复 node_modules（dogfood 已验证 ~5s p50 级 win）；自托管不 restore/save
