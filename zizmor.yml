@@ -24,3 +24,9 @@ rules:
       - worker-sync-packages-lock.yml  # bot commit 需要 push 凭据
       - worker-qodana-scan.yml         # gate 步骤 git fetch origin 计算变更文件
       - release-actions-bundle.yml     # push tag + manifest 分支
+
+  # workflow_run 经 gate job（同源+非 fork+命名 workflow 白名单+数值 run id）校验后，仅 pin @actions 工具、
+  # 不 checkout 触发 run 的 head_sha、瞬时注解 + cap/backoff 才 gh run rerun；无 GITHUB_ENV 写入未校验数据。
+  dangerous-triggers:
+    ignore:
+      - ci-transient-rematch.yml

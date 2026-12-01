@@ -154,8 +154,9 @@ jobs:
   # 调整触发范围时请同步改：qodana / ai-pr-review / release-auto-merge / notify-blocked / ci-summary
   # push 上 ensure-release-pr 使用相同 release_track；push verify/sync-lock 仍接受任意 dev_* 前缀。
   pure-destin-gate:
-    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 1
+    # 无 checkout，只做分支名分类；高峰时不与 verify 抢自托管槽（#213 / PGREQ transient gate）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     outputs:
       release_track: ${{ steps.check.outputs.release_track }}
@@ -425,6 +426,35 @@ jobs:
       verify_result: ${{ needs.verify.result }}
       qodana_result: ${{ needs.qodana.result }}
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
+
+  ci-transient-rematch:
+    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, ci-failure-comment]
+    if: |
+      always() &&
+      needs.pure-destin-gate.outputs.release_track == 'true' &&
+      github.event_name == 'pull_request' &&
+      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+      github.base_ref == 'master' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (
+        needs.workflow-lint.result == 'failure' ||
+        needs.verify.result == 'failure' ||
+        needs.qodana.result == 'failure' ||
+        needs.builds-correctness-gate.result == 'failure'
+      )
+    permissions:
+      actions: write
+      checks: read
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@actions/v0.2.71
+    secrets:
+      GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
+    with:
+      head_sha: ${{ github.event.pull_request.head.sha }}
+      workflow_lint_result: ${{ needs.workflow-lint.result }}
+      verify_result: ${{ needs.verify.result }}
+      qodana_result: ${{ needs.qodana.result }}
+      builds_gate_result: ${{ needs.builds-correctness-gate.result }}
+      actions_bundle_ref: actions/v0.2.71
 
   notify-blocked:
     needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, release-auto-merge]
