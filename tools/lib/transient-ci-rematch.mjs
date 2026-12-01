@@ -30,8 +30,9 @@ export const DETERMINISTIC_FAILURE_RES = [
  * GitHub Actions 与 setup-node 的 cache 输入（修正 #213 真值陷阱）。
  * @param {string} verifyOnSelfHosted 'true' | 'false'
  */
+/** @returns {'npm' | false} */
 export function setupNodeCacheInput(verifyOnSelfHosted) {
-  return verifyOnSelfHosted !== 'true' ? 'npm' : '';
+  return verifyOnSelfHosted !== 'true' ? 'npm' : false;
 }
 
 /** @deprecated 错误写法，用于回归测试 */

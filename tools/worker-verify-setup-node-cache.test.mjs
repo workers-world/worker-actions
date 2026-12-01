@@ -13,7 +13,7 @@ const verifyYml = path.join(root, '.github/workflows/worker-verify.yml');
 
 test('setup-node cache: self-hosted must not enable npm cache (no truthiness trap)', () => {
   assert.equal(setupNodeCacheInputBroken('true'), 'npm', 'broken expr always yields npm');
-  assert.equal(setupNodeCacheInput('true'), '');
+  assert.equal(setupNodeCacheInput('true'), false);
   assert.equal(setupNodeCacheInput('false'), 'npm');
 });
 
@@ -21,7 +21,7 @@ test('worker-verify.yml setup-node cache expression uses self-hosted-safe form',
   const source = fs.readFileSync(verifyYml, 'utf8');
   assert.match(
     source,
-    /cache:\s*\$\{\{\s*env\.VERIFY_ON_SELF_HOSTED\s*!=\s*'true'\s*&&\s*'npm'/,
+    /cache:\s*\$\{\{\s*env\.VERIFY_ON_SELF_HOSTED\s*!=\s*'true'\s*&&\s*'npm'\s*\}\}/,
   );
   assert.doesNotMatch(
     source,

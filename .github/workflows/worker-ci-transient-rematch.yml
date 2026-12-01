@@ -47,13 +47,14 @@ jobs:
       contents: read
     steps:
       - name: Checkout worker-actions tools
-        uses: actions/checkout@v4
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.71
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref }}
           token: ${{ secrets.GHA_TOKEN || github.token }}
           path: .ww-gha
           fetch-depth: 1
+          persist-credentials: "false"
 
       - name: Collect run annotations
         id: ann

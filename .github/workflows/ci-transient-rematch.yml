@@ -1,41 +1,96 @@
 name: CI transient rematch (worker-actions)
 
-# 本仓 repo 级 workflow_run：门禁失败后拉 annotations 并 rerun，无需 consumer pin 升级。
-# 范围：workers-world/worker-actions 仓库内 worker-ci / dogfood 等 workflow 完成事件。
+# SECURITY (workflow_run): 同源非 fork 的失败 run 才进入；不 checkout 触发 run 的 head_sha
+# （防 PR workflow_run 提权/投毒）；只 pin @actions/v0.2.71 工具；仅瞬时注解 + cap/backoff 后 rerun；
+# persist-credentials false；job 权限 actions:write + checks:read only。
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] — hardened same-repo gate below + pinned tools ref + no PR head checkout; see zizmor.yml dangerous-triggers ignore
     workflows:
-      - Worker CI
       - CI
       - Worker verify dogfood
     types: [completed]
+    branches:
+      - master
+      - dev_00_03_00
+      - "dev_*"
+      - "cursor/**"
 
 permissions: {}
 
 jobs:
-  rematch:
+  gate:
     if: >-
-      ${{ github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.head_repository.full_name == github.repository }}
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.repository.id == github.repository_id &&
+      github.event.workflow_run.repository.full_name == 'workers-world/worker-actions' &&
+      github.event.workflow_run.head_repository.id == github.repository_id &&
+      github.event.workflow_run.head_repository.fork == false &&
+      contains(fromJSON('["CI","Worker verify dogfood"]'), github.event.workflow_run.name)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      run_id: ${{ steps.meta.outputs.run_id }}
+      run_attempt: ${{ steps.meta.outputs.run_attempt }}
+      head_sha: ${{ steps.meta.outputs.head_sha }}
+    steps:
+      - name: Validate workflow_run payload (no fork / same repo)
+        id: meta
+        env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "invalid run id"
+            exit 1
+          fi
+          if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "invalid head sha"
+            exit 1
+          fi
+          {
+            echo "run_id=$RUN_ID"
+            echo "run_attempt=$RUN_ATTEMPT"
+            echo "head_sha=$HEAD_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+  rematch:
+    needs: gate
+    if: needs.gate.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
       checks: read
-      contents: read
     steps:
-      - name: Checkout worker-actions tools
-        uses: actions/checkout@v4
+      - name: Checkout worker-actions tools (pinned bundle, not workflow_run head)
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.71
         with:
+          repository: workers-world/worker-actions
+          ref: actions/v0.2.71
           fetch-depth: 1
-          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: "false"
+
+      - name: Confirm failed run still belongs to this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.gate.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
+            --jq '{repo: .repository.full_name, conclusion: .conclusion, head_fork: .head_repository.fork, head_repo: .head_repository.full_name}' \
+            > /tmp/run-meta.json
+          jq -e '.repo == $repo and .head_fork == false and .head_repo == $repo and .conclusion == "failure"' \
+            --arg repo "${GITHUB_REPOSITORY}" /tmp/run-meta.json >/dev/null
 
       - name: Collect annotations for failed run
         id: ann
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.event.workflow_run.id }}
+          GITHUB_RUN_ID: ${{ needs.gate.outputs.run_id }}
         run: |
           set -euo pipefail
           node tools/gh-run-annotations.mjs > /tmp/ann.txt
@@ -49,9 +104,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANNOTATIONS: ${{ steps.ann.outputs.text }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+          RUN_ID: ${{ needs.gate.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.gate.outputs.run_attempt }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
         run: |
