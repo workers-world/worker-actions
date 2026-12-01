@@ -5,12 +5,55 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  diagnoseShallowLockFailure,
   ensureNpmrcForGithubPackages,
   listWorkersWorldNpmPackageDeps,
+  lockEntryResolvedMatchesVersion,
   lockMatchesWorkersWorldPackages,
+  pruneStaleWorkersWorldLockPackages,
   rootDepsInSync,
+  shallowLockFailureMessage,
   shallowLockInSync,
+  workersWorldPackageLockPath,
 } from "../.github/actions/package-lock-in-sync/github-packages-lock.mjs";
+
+function wwLockEntry(
+  packageName,
+  version,
+  { resolvedVersion = version } = {},
+) {
+  const resolved = `https://npm.pkg.github.com/download/@workers-world/${packageName}/${resolvedVersion}/deadbeef`;
+  return {
+    name: `@workers-world/${packageName}`,
+    version,
+    resolved,
+    integrity: "sha512-placeholder",
+  };
+}
+
+function lockWithWwRoot(
+  depKey,
+  packageName,
+  version,
+  { resolvedVersion = version } = {},
+) {
+  const spec = `npm:@workers-world/${packageName}@${version}`;
+  const pkg = { dependencies: { [depKey]: spec } };
+  const lock = {
+    name: "w",
+    lockfileVersion: 3,
+    packages: {
+      "": { dependencies: { [depKey]: spec } },
+      [workersWorldPackageLockPath(depKey)]: wwLockEntry(
+        packageName,
+        version,
+        { resolvedVersion },
+      ),
+    },
+  };
+  const lockText = JSON.stringify(lock);
+  return { pkg, lock, lockText, ww: listWorkersWorldNpmPackageDeps(pkg) };
+}
 
 test("listWorkersWorldNpmPackageDeps discovers all root npm:@workers-world/* specs", () => {
   const pkg = {
@@ -30,43 +73,95 @@ test("listWorkersWorldNpmPackageDeps discovers all root npm:@workers-world/* spe
   ]);
 });
 
-test("lockMatchesWorkersWorldPackages uses package name from spec not hardcoded list", () => {
-  const lockOk =
-    '{"packages":{"npm.pkg.github.com/framework_sdk_cli/0.2.12/tarball":{}}}';
-  const lockBad =
-    '{"packages":{"npm.pkg.github.com/framework_sdk_cli/0.2.11/tarball":{}}}';
-  const ww = [
-    {
-      key: "framework_sdk_cli",
-      spec: "npm:@workers-world/framework_sdk_cli@0.2.12",
-      packageName: "framework_sdk_cli",
-      version: "0.2.12",
-    },
-  ];
-  assert.equal(lockMatchesWorkersWorldPackages(lockOk, ww), true);
-  assert.equal(lockMatchesWorkersWorldPackages(lockBad, ww), false);
-});
+test("lockMatchesWorkersWorldPackages checks node_modules alias resolved, not tarball substring alone", () => {
+  const { lock, lockText, ww } = lockWithWwRoot(
+    "framework_sdk_cli",
+    "framework_sdk_cli",
+    "0.2.12",
+  );
+  assert.equal(lockMatchesWorkersWorldPackages(lockText, ww, lock), true);
 
-test("shallowLockInSync combines root deps and github packages paths", () => {
-  const dep = "npm:@workers-world/framework_sdk_worker@1.0.0";
-  const pkg = { dependencies: { framework_sdk_worker: dep } };
-  const lock = {
-    packages: {
-      "": { dependencies: { framework_sdk_worker: dep } },
-    },
-  };
-  const lockText =
-    'npm.pkg.github.com/framework_sdk_worker/1.0.0/tarball';
-  assert.equal(shallowLockInSync(pkg, lockText, lock), true);
+  const stale = lockWithWwRoot("framework_sdk_cli", "framework_sdk_cli", "0.2.12", {
+    resolvedVersion: "0.2.11",
+  });
   assert.equal(
-    shallowLockInSync(
-      pkg,
-      "npm.pkg.github.com/framework_sdk_worker/0.9.0/tarball",
-      lock,
-    ),
+    lockMatchesWorkersWorldPackages(stale.lockText, stale.ww, stale.lock),
     false,
   );
+
+  const wrongVer = lockWithWwRoot("framework_sdk_cli", "framework_sdk_cli", "0.2.12", {
+    resolvedVersion: "0.2.10",
+  });
+  assert.equal(
+    lockMatchesWorkersWorldPackages(wrongVer.lockText, wrongVer.ww, wrongVer.lock),
+    false,
+  );
+});
+
+test("shallowLockInSync combines root deps and github packages resolved paths", () => {
+  const { pkg, lock, lockText } = lockWithWwRoot(
+    "framework_sdk_worker",
+    "framework_sdk_worker",
+    "1.0.0",
+  );
+  assert.equal(shallowLockInSync(pkg, lockText, lock), true);
+  const stale = lockWithWwRoot(
+    "framework_sdk_worker",
+    "framework_sdk_worker",
+    "1.0.0",
+    { resolvedVersion: "0.9.0" },
+  );
+  assert.equal(shallowLockInSync(stale.pkg, stale.lockText, stale.lock), false);
   assert.equal(rootDepsInSync(pkg, lock), true);
+});
+
+test("diagnoseShallowLockFailure distinguishes stale resolved from missing registry", () => {
+  const stale = lockWithWwRoot("framework_sdk_ui", "framework_sdk_ui", "0.1.39", {
+    resolvedVersion: "0.1.38",
+  });
+  const failure = diagnoseShallowLockFailure(stale.pkg, stale.lockText, stale.lock);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.reason, "stale_resolved");
+  assert.match(shallowLockFailureMessage(failure), /不是 Packages 鉴权失败/);
+  assert.doesNotMatch(shallowLockFailureMessage(failure), /GHA_TOKEN/);
+
+  const noGh = lockWithWwRoot("framework_sdk_ui", "framework_sdk_ui", "0.1.39");
+  noGh.lock.packages[workersWorldPackageLockPath("framework_sdk_ui")] = {
+    version: "0.1.39",
+  };
+  const noGhText = JSON.stringify(noGh.lock);
+  const authish = diagnoseShallowLockFailure(noGh.pkg, noGhText, noGh.lock);
+  assert.equal(authish.ok, false);
+  assert.equal(authish.reason, "missing_github_registry");
+  assert.match(shallowLockFailureMessage(authish), /NODE_AUTH_TOKEN/);
+});
+
+test("pruneStaleWorkersWorldLockPackages drops alias root entry and nested paths", () => {
+  const stale = lockWithWwRoot("framework_sdk_ui", "framework_sdk_ui", "0.1.39", {
+    resolvedVersion: "0.1.38",
+  });
+  stale.lock.packages["node_modules/framework_sdk_ui/node_modules/foo"] = {
+    version: "1.0.0",
+  };
+  const ww = listWorkersWorldNpmPackageDeps(stale.pkg);
+  const n = pruneStaleWorkersWorldLockPackages(stale.lock, ww);
+  assert.ok(n >= 2);
+  assert.equal(
+    stale.lock.packages[workersWorldPackageLockPath("framework_sdk_ui")],
+    undefined,
+  );
+  assert.equal(
+    lockEntryResolvedMatchesVersion(
+      {
+        resolved:
+          "https://npm.pkg.github.com/download/@workers-world/framework_sdk_ui/0.1.39/abc",
+        version: "0.1.39",
+      },
+      "framework_sdk_ui",
+      "0.1.39",
+    ),
+    true,
+  );
 });
 
 test("ensureNpmrcForGithubPackages writes ${NODE_AUTH_TOKEN} placeholder, never the token value", () => {
