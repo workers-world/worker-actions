@@ -24,13 +24,26 @@ function runIn(dir, env = {}) {
   });
 }
 
-function writeLockWithGithubTarball(dir, lock, packageName, version) {
-  let lockStr = JSON.stringify(lock, null, 2);
-  lockStr = lockStr.replace(
-    '"lockfileVersion": 3',
-    `"lockfileVersion": 3,\n  "_sdk": "npm.pkg.github.com/${packageName}/${version}/tarball"`,
+function writeLockWithGithubTarball(
+  dir,
+  lock,
+  depKey,
+  packageName,
+  version,
+  { resolvedVersion = version } = {},
+) {
+  const key = depKey ?? packageName;
+  lock.packages = lock.packages ?? {};
+  lock.packages[`node_modules/${key}`] = {
+    name: `@workers-world/${packageName}`,
+    version,
+    resolved: `https://npm.pkg.github.com/download/@workers-world/${packageName}/${resolvedVersion}/deadbeef`,
+    integrity: "sha512-test",
+  };
+  fs.writeFileSync(
+    path.join(dir, "package-lock.json"),
+    JSON.stringify(lock, null, 2),
   );
-  fs.writeFileSync(path.join(dir, "package-lock.json"), lockStr);
 }
 
 test("exit 2 when no package.json", () => {
@@ -81,7 +94,13 @@ test("exit 2 is not used for CLI-only repo with lock drift", () => {
     },
   };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  writeLockWithGithubTarball(dir, lock, "framework_sdk_cli", "0.2.11");
+  writeLockWithGithubTarball(
+    dir,
+    lock,
+    "framework_sdk_cli",
+    "framework_sdk_cli",
+    "0.2.11",
+  );
   const r = runIn(dir);
   assert.equal(r.status, 1);
 });
@@ -98,7 +117,13 @@ test("CLI-only lock in sync passes shallow check", () => {
     },
   };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  writeLockWithGithubTarball(dir, lock, "framework_sdk_cli", "0.2.12");
+  writeLockWithGithubTarball(
+    dir,
+    lock,
+    "framework_sdk_cli",
+    "framework_sdk_cli",
+    "0.2.12",
+  );
   const r = runIn(dir);
   assert.equal(r.status, 0);
 });
@@ -126,7 +151,13 @@ test("exit 1 when root deps differ from lock packages[\"\"]", () => {
     },
   };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  writeLockWithGithubTarball(dir, lock, "framework_sdk_worker", "1.0.0");
+  writeLockWithGithubTarball(
+    dir,
+    lock,
+    "framework_sdk_worker",
+    "framework_sdk_worker",
+    "1.0.0",
+  );
   const r = runIn(dir);
   assert.equal(r.status, 1);
 });
@@ -144,7 +175,14 @@ test("exit 1 when Worker SDK version path in lock does not match package.json", 
     },
   };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  writeLockWithGithubTarball(dir, lock, "framework_sdk_worker", "1.9.0");
+  writeLockWithGithubTarball(
+    dir,
+    lock,
+    "framework_sdk_worker",
+    "framework_sdk_worker",
+    "2.0.0",
+    { resolvedVersion: "1.9.0" },
+  );
   const r = runIn(dir);
   assert.equal(r.status, 1);
 });
@@ -162,7 +200,13 @@ test("exit 1 without NODE_AUTH_TOKEN when dry-run enabled", () => {
     },
   };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  writeLockWithGithubTarball(dir, lock, "framework_sdk_worker", "1.0.0");
+  writeLockWithGithubTarball(
+    dir,
+    lock,
+    "framework_sdk_worker",
+    "framework_sdk_worker",
+    "1.0.0",
+  );
   const r = runIn(dir, { LOCK_CHECK_SKIP_DRY_RUN: "0", NODE_AUTH_TOKEN: "" });
   assert.equal(r.status, 1);
 });
@@ -180,7 +224,13 @@ test("exit 0 shallow pass with LOCK_CHECK_SKIP_DRY_RUN=1 (Worker SDK)", () => {
     },
   };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
-  writeLockWithGithubTarball(dir, lock, "framework_sdk_worker", "2.0.0");
+  writeLockWithGithubTarball(
+    dir,
+    lock,
+    "framework_sdk_worker",
+    "framework_sdk_worker",
+    "2.0.0",
+  );
   const r = runIn(dir);
   assert.equal(r.status, 0);
 });
