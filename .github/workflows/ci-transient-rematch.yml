@@ -1,7 +1,7 @@
 name: CI transient rematch (worker-actions)
 
 # SECURITY (workflow_run): 同源非 fork 的失败 run 才进入；不 checkout 触发 run 的 head_sha
-# （防 PR workflow_run 提权/投毒）；只 pin @actions/v0.2.71 工具；仅瞬时注解 + cap/backoff 后 rerun；
+# （防 PR workflow_run 提权/投毒）；工具 tree 用 github.sha（默认分支上本 workflow 的信任提交）；
 # persist-credentials false；job 权限 actions:write + checks:read only。
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] — hardened same-repo gate below + pinned tools ref + no PR head checkout; see zizmor.yml dangerous-triggers ignore
@@ -65,11 +65,12 @@ jobs:
       actions: write
       checks: read
     steps:
-      - name: Checkout worker-actions tools (pinned bundle, not workflow_run head)
+      # composite @actions/v0.2.71；内容 ref 用本 workflow 所在默认分支信任树（非 PR head_sha、非未发布 tag）
+      - name: Checkout worker-actions tools (trusted default-branch SHA)
         uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.71
         with:
           repository: workers-world/worker-actions
-          ref: actions/v0.2.71
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: "false"
 

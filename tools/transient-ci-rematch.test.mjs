@@ -81,3 +81,13 @@ test('transient rematch workflow advertises cap and backoff', () => {
   assert.match(wf, /MAX_REMATCH_ATTEMPTS|attempt.*3|run_attempt/);
   assert.match(wf, /sleep|backoff|BACKOFF/i);
 });
+
+test('ci-transient-rematch checks out trusted github.sha tools tree, not actions tag', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(wf, /ref:\s*\$\{\{\s*github\.sha\s*\}\}/);
+  assert.doesNotMatch(wf, /ref:\s*actions\/v0\.2\.71/);
+  assert.doesNotMatch(wf, /ref:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha/);
+});
