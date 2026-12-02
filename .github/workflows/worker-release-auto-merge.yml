@@ -100,11 +100,82 @@ jobs:
             echo "::error::Refusing to auto-merge: head must be pure destin dev_X_Y_Z (got ${HEAD_REF})"
             exit 1
           fi
-          state="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state,mergeable,baseRefName --jq '.state')"
-          mergeable="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json mergeable --jq '.mergeable')"
-          base="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json baseRefName --jq '.baseRefName')"
+
+          # WW-1080 / #352：live isDraft skip + GraphQL TLS handshake 有界重试（与 tools/lib/release-merge-guards.mjs 对齐）
+          # 契约标记：isDraft / Pull Request is still a draft / TLS handshake timeout
+          MAX_ATTEMPTS=3
+          BACKOFFS=(0 5 15)
+
+          is_tls_handshake() {
+            printf '%s' "$1" | grep -qi 'TLS handshake timeout'
+          }
+          is_draft_refusal() {
+            printf '%s' "$1" | grep -qi 'Pull Request is still a draft'
+          }
+
+          # 对 gh 子命令做 never-sent TLS 重试；stdout 写入最后一个成功/失败输出。
+          # 返回：0 成功；2 草稿拒绝；1 其它失败（含 TLS 耗尽）。
+          run_gh_tls_retry() {
+            local attempt=1
+            local out ec delay
+            GH_LAST_OUT=""
+            while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
+              delay="${BACKOFFS[$((attempt - 1))]:-0}"
+              if [ "$delay" -gt 0 ]; then
+                echo "GraphQL TLS handshake：第 ${attempt}/${MAX_ATTEMPTS} 次前等待 ${delay}s…" >&2
+                sleep "$delay"
+              fi
+              set +e
+              out="$("$@" 2>&1)"
+              ec=$?
+              set -e
+              GH_LAST_OUT="$out"
+              if [ "$ec" -eq 0 ]; then
+                printf '%s\n' "$out"
+                return 0
+              fi
+              if is_draft_refusal "$out"; then
+                printf '%s\n' "$out"
+                return 2
+              fi
+              if is_tls_handshake "$out"; then
+                echo "::warning::gh TLS handshake timeout（attempt ${attempt}/${MAX_ATTEMPTS}）" >&2
+                if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+                  echo "::error::GraphQL TLS handshake timeout，已重试 $((MAX_ATTEMPTS - 1)) 次" >&2
+                  printf '%s\n' "$out"
+                  return 1
+                fi
+                attempt=$((attempt + 1))
+                continue
+              fi
+              printf '%s\n' "$out"
+              return "$ec"
+            done
+            return 1
+          }
+
+          set +e
+          pr_json="$(run_gh_tls_retry gh pr view "$PR_NUMBER" --repo "$REPO" --json state,mergeable,baseRefName,headRefOid,isDraft)"
+          view_ec=$?
+          set -e
+          if [ "$view_ec" -ne 0 ]; then
+            echo "::error::gh pr view 失败（含 TLS 耗尽或其它错误）"
+            printf '%s\n' "${pr_json:-$GH_LAST_OUT}"
+            exit 1
+          fi
+
+          state="$(printf '%s' "$pr_json" | jq -r '.state')"
+          mergeable="$(printf '%s' "$pr_json" | jq -r '.mergeable')"
+          base="$(printf '%s' "$pr_json" | jq -r '.baseRefName')"
+          head_oid="$(printf '%s' "$pr_json" | jq -r '.headRefOid')"
+          is_draft="$(printf '%s' "$pr_json" | jq -r '.isDraft')"
+
           if [ "$state" != "OPEN" ]; then
             echo "PR #${PR_NUMBER} is ${state}, skip merge"
+            exit 0
+          fi
+          if [ "$is_draft" = "true" ]; then
+            echo "::notice::PR #${PR_NUMBER} is draft（live isDraft）；skip merge（策略 hold，非合入失败）"
             exit 0
           fi
           if [ "$base" != "$MASTER_BRANCH" ]; then
@@ -113,7 +184,6 @@ jobs:
           fi
           # TOCTOU 守卫：门禁只验证过 EXPECTED_HEAD_SHA；synchronize 会取消本 run 但取消是异步的，
           # 若 PR head 已前移（新 push 未验证），旧 run 不得合入，由新 push 触发的 run 接管。
-          head_oid="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefOid --jq .headRefOid)"
           if [ "$head_oid" != "$EXPECTED_HEAD_SHA" ]; then
             echo "::error::PR #${PR_NUMBER} head 已变为 ${head_oid}（本 run 验证的是 ${EXPECTED_HEAD_SHA}），拒绝 merge；等待新 push 触发的 run 重跑门禁。"
             exit 1
@@ -122,5 +192,30 @@ jobs:
             echo "::error::PR #${PR_NUMBER} is not mergeable (${mergeable})"
             exit 1
           fi
-          gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch=false
-          echo "Merged release PR #${PR_NUMBER} (${HEAD_REF} → ${MASTER_BRANCH})"
+
+          set +e
+          merge_out="$(run_gh_tls_retry gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch=false)"
+          merge_ec=$?
+          set -e
+          if [ "$merge_ec" -eq 0 ]; then
+            echo "Merged release PR #${PR_NUMBER} (${HEAD_REF} → ${MASTER_BRANCH})"
+            exit 0
+          fi
+          if [ "$merge_ec" -eq 2 ] || is_draft_refusal "$merge_out"; then
+            echo "::notice::PR #${PR_NUMBER} Pull Request is still a draft（mergePullRequest）；skip merge（策略 hold）"
+            exit 0
+          fi
+          if is_tls_handshake "$merge_out"; then
+            # reconcile：handshake 理论上未发出；仍再读一次 state，已 MERGED 则当成功
+            set +e
+            recon="$(run_gh_tls_retry gh pr view "$PR_NUMBER" --repo "$REPO" --json state --jq .state)"
+            recon_ec=$?
+            set -e
+            if [ "$recon_ec" -eq 0 ] && [ "$recon" = "MERGED" ]; then
+              echo "PR #${PR_NUMBER} already MERGED after TLS flake；treat as success"
+              exit 0
+            fi
+          fi
+          echo "::error::gh pr merge 失败"
+          printf '%s\n' "$merge_out"
+          exit 1

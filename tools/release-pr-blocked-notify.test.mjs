@@ -19,7 +19,9 @@ import {
   isPostMergeMergeRefGoneInAnnotations,
   isWithinNotifyCooldown,
   shouldSendBlockedNotify,
+  shouldSkipNotifyForDraft,
   shouldSkipNotifyForPrState,
+  shouldSuppressMergeTlsFirstNotify,
 } from './lib/release-pr-blocked-notify.mjs';
 
 /** 测试用：模拟 debounce 窗口已过后才允许首发信。 */
@@ -349,4 +351,87 @@ test('buildReleasePrBlockedEmail includes reasons in body', () => {
   });
   assert.match(body, /需要人工介入/);
   assert.match(body, /SDK 依赖/);
+});
+
+test('live isDraft skips notify (WW-1080)', () => {
+  assert.equal(shouldSkipNotifyForDraft({ prIsDraft: true, annotations: '' }), true);
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const d = shouldSendBlockedNotify({
+    prState: 'OPEN',
+    prIsDraft: true,
+    verify: 'success',
+    qodana: 'success',
+    merge: 'failure',
+    annotations: 'GraphQL: Pull Request is still a draft (mergePullRequest)',
+    firstBlockedSeenAtMs: debounceElapsedNow(now),
+    nowMs: now,
+  });
+  assert.equal(d.send, false);
+  assert.equal(d.skipReason, 'pr_is_draft');
+  assert.equal(d.reasonClass, REASON_CLASS.PR_IS_DRAFT);
+});
+
+test('still a draft annotation skips notify without conflict wording', () => {
+  const ann = 'GraphQL: Pull Request is still a draft (mergePullRequest)';
+  assert.equal(shouldSkipNotifyForDraft({ prIsDraft: false, annotations: ann }), true);
+  const { reasons } = buildBlockedReasons({
+    verify: 'success',
+    qodana: 'success',
+    merge: 'failure',
+    annotations: ann,
+  });
+  assert.doesNotMatch(reasons.join('\n'), /可能冲突/);
+  assert.match(reasons.join('\n'), /still a draft|策略 hold/i);
+});
+
+test('first merge TLS handshake suppresses notify (WW-1080)', () => {
+  const ann =
+    'Post "https://api.github.com/graphql": net/http: TLS handshake timeout';
+  assert.equal(
+    shouldSuppressMergeTlsFirstNotify({
+      mergeTls: true,
+      mergeTlsCount: 1,
+      verify: 'success',
+      qodana: 'success',
+      merge: 'failure',
+    }),
+    true,
+  );
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const d = shouldSendBlockedNotify({
+    prState: 'OPEN',
+    prIsDraft: false,
+    verify: 'success',
+    qodana: 'success',
+    merge: 'failure',
+    annotations: ann,
+    firstBlockedSeenAtMs: debounceElapsedNow(now),
+    nowMs: now,
+  });
+  assert.equal(d.send, false);
+  assert.equal(d.skipReason, 'merge_tls_first_infra');
+  assert.equal(d.reasonClass, REASON_CLASS.MERGE_TLS);
+  assert.doesNotMatch(d.reasons.join('\n'), /可能冲突/);
+  assert.match(d.reasons.join('\n'), /TLS handshake/);
+});
+
+test('repeated merge TLS handshake sends with TLS wording not conflict', () => {
+  const ann = [
+    'Post "https://api.github.com/graphql": net/http: TLS handshake timeout',
+    'Post "https://api.github.com/graphql": net/http: TLS handshake timeout',
+  ].join('\n');
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const d = shouldSendBlockedNotify({
+    prState: 'OPEN',
+    verify: 'success',
+    qodana: 'success',
+    merge: 'failure',
+    annotations: ann,
+    firstBlockedSeenAtMs: debounceElapsedNow(now),
+    nowMs: now,
+  });
+  assert.equal(d.send, true);
+  assert.equal(d.reasonClass, REASON_CLASS.MERGE_TLS);
+  assert.doesNotMatch(d.reasons.join('\n'), /可能冲突/);
+  assert.match(d.reasons.join('\n'), /TLS handshake/);
 });

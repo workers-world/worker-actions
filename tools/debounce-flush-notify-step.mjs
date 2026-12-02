@@ -29,6 +29,7 @@ env.MERGE = String(ctx.merge ?? '');
 env.RUN_URL = String(ctx.runUrl ?? '');
 env.ANNOTATIONS = String(ctx.annotations ?? '');
 env.PR_STATE = String(process.env.PR_STATE ?? '');
+env.PR_IS_DRAFT = String(process.env.PR_IS_DRAFT ?? '');
 env.DEBOUNCE_FIRST_SEEN_AT = String(ctx.debounceFirstSeenAtMs ?? '');
 
 const cooldownPath = path.resolve(process.cwd(), '.notify-cooldown-ts');

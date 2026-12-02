@@ -133,8 +133,17 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -euo pipefail
-          state="$(gh pr view "${PR_NUMBER}" --json state -q .state 2>/dev/null || echo OPEN)"
+          # WW-1080：live isDraft（event payload 中途 convert_to_draft 不会更新）
+          json="$(gh pr view "${PR_NUMBER}" --json state,isDraft 2>/dev/null || echo '')"
+          if [ -n "$json" ]; then
+            state="$(printf '%s' "$json" | jq -r '.state // "OPEN"')"
+            is_draft="$(printf '%s' "$json" | jq -r '.isDraft // false')"
+          else
+            state="OPEN"
+            is_draft="false"
+          fi
           echo "state=${state}" >> "$GITHUB_OUTPUT"
+          echo "is_draft=${is_draft}" >> "$GITHUB_OUTPUT"
 
       - name: Preflight reason class
         id: preflight
@@ -183,6 +192,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ANNOTATIONS: ${{ steps.ann.outputs.annotations }}
           PR_STATE: ${{ steps.pr.outputs.state }}
+          PR_IS_DRAFT: ${{ steps.pr.outputs.is_draft }}
           ACTIONS_BUNDLE_REF: ${{ inputs.actions_bundle_ref }}
         run: |
           set -euo pipefail
@@ -213,6 +223,12 @@ jobs:
             echo "reason_class=legacy" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "${PR_IS_DRAFT:-}" = "true" ] || printf '%s' "${ANNOTATIONS:-}" | grep -qi 'Pull Request is still a draft'; then
+            echo "send_notify=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=pr_is_draft" >> "$GITHUB_OUTPUT"
+            echo "reason_class=pr_is_draft" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           reasons=()
           if [ "$VERIFY" = "failure" ]; then
             reasons+=("verify 失败：检查 dev_* push / 测试 / SDK 依赖")
@@ -221,7 +237,11 @@ jobs:
             reasons+=("Qodana 未通过：查看 PR Checks / SARIF 评论")
           fi
           if [ "$MERGE" = "failure" ]; then
-            reasons+=("release-auto-merge 失败：可能冲突或不可 merge，查看 merge job 日志")
+            if printf '%s' "${ANNOTATIONS:-}" | grep -qi 'TLS handshake timeout'; then
+              reasons+=("release-auto-merge 失败：GraphQL TLS handshake timeout（瞬时网络）；请重跑 workflow，勿按冲突处理")
+            else
+              reasons+=("release-auto-merge 失败：可能冲突或不可 merge，查看 merge job 日志")
+            fi
           elif [ "$MERGE" = "skipped" ] && \
                { [ "$VERIFY" = "success" ] || [ "$VERIFY" = "skipped" ]; } && \
                { [ "$QODANA" = "success" ] || [ "$QODANA" = "skipped" ]; }; then
@@ -490,8 +510,16 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -euo pipefail
-          state="$(gh pr view "${PR_NUMBER}" --json state -q .state 2>/dev/null || echo OPEN)"
+          json="$(gh pr view "${PR_NUMBER}" --json state,isDraft 2>/dev/null || echo '')"
+          if [ -n "$json" ]; then
+            state="$(printf '%s' "$json" | jq -r '.state // "OPEN"')"
+            is_draft="$(printf '%s' "$json" | jq -r '.isDraft // false')"
+          else
+            state="OPEN"
+            is_draft="false"
+          fi
           echo "state=${state}" >> "$GITHUB_OUTPUT"
+          echo "is_draft=${is_draft}" >> "$GITHUB_OUTPUT"
 
       - name: Restore notify cooldown cache
         id: cooldown
@@ -513,6 +541,7 @@ jobs:
         env:
           FLUSH_CTX_FILE: .notify-flush-context.json
           PR_STATE: ${{ steps.pr.outputs.state }}
+          PR_IS_DRAFT: ${{ steps.pr.outputs.is_draft }}
         run: |
           set -euo pipefail
           FLUSH_STEP=".ww-gha/tools/debounce-flush-notify-step.mjs"
