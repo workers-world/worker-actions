@@ -1,6 +1,14 @@
 /**
  * Release PR 阻断通知：原因分类、PR 状态跳过、冷却窗口（WW-258 MVP A）。
+ * WW-1080：草稿 hold / GraphQL TLS 与 release-merge-guards 共用分类。
  */
+
+import {
+  countGraphqlTlsHandshakeInText,
+  isDraftMergeRefusal,
+  isGraphqlTlsHandshakeError,
+  parseIsDraft,
+} from './release-merge-guards.mjs';
 
 /** 首次「需人工处理」邮件前等待窗口：留给 auto-merge 竞态自愈（默认 15 分钟）。 */
 export const DEBOUNCE_MS = 15 * 60 * 1000;
@@ -9,12 +17,14 @@ export const COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 export const REASON_CLASS = {
   RUNNER_LOST: 'runner_lost_communication',
+  MERGE_TLS: 'merge_graphql_tls',
   VERIFY: 'verify_failure',
   QODANA: 'qodana_failure',
   MERGE: 'merge_failure',
   MERGE_SKIPPED: 'merge_skipped',
   MERGE_HEAD_STALE: 'merge_head_stale_wait_push',
   POST_MERGE_MERGE_REF_GONE: 'post_merge_merge_ref_gone',
+  PR_IS_DRAFT: 'pr_is_draft',
   OTHER: 'other',
 };
 
@@ -38,6 +48,20 @@ export function countRunnerLostInAnnotations(annotations) {
 export function shouldSkipNotifyForPrState(state) {
   const s = String(state ?? '').trim().toUpperCase();
   return s === 'MERGED' || s === 'CLOSED';
+}
+
+/** live isDraft 或 merge 日志仍是 draft → 预期 hold，不发「需人工」。 */
+export function shouldSkipNotifyForDraft({ prIsDraft, annotations } = {}) {
+  if (parseIsDraft(prIsDraft)) return true;
+  return isDraftMergeRefusal(annotations);
+}
+
+export function countGraphqlTlsInAnnotations(annotations) {
+  return countGraphqlTlsHandshakeInText(annotations);
+}
+
+export function hasGraphqlTlsHandshake(annotations) {
+  return isGraphqlTlsHandshakeError(annotations);
 }
 
 /** workflow-lint checkout 在 PR 合入后仍引用已删除的 refs/pull/N/merge 时的典型 annotation。 */
@@ -145,6 +169,9 @@ export function buildBlockedReasons({
 }) {
   const runnerLost = hasRunnerLostCommunication(annotations);
   const runnerLostCount = countRunnerLostInAnnotations(annotations);
+  const mergeTls = hasGraphqlTlsHandshake(annotations);
+  const mergeTlsCount = countGraphqlTlsInAnnotations(annotations);
+  const draftRefusal = isDraftMergeRefusal(annotations);
   const reasons = [];
 
   if (verify === 'failure') {
@@ -163,6 +190,14 @@ export function buildBlockedReasons({
     if (runnerLost) {
       reasons.push(
         'release-auto-merge 失败：日志含 runner lost communication，优先排查 runner/infra 并重跑，勿按 SDK/冲突处理',
+      );
+    } else if (draftRefusal) {
+      reasons.push(
+        'release-auto-merge 跳过：PR 仍为 draft（Pull Request is still a draft），属策略 hold，勿按冲突处理',
+      );
+    } else if (mergeTls) {
+      reasons.push(
+        'release-auto-merge 失败：GraphQL TLS handshake timeout（瞬时网络）；请重跑 workflow，勿按冲突处理',
       );
     } else {
       reasons.push('release-auto-merge 失败：可能冲突或不可 merge，查看 merge job 日志');
@@ -193,19 +228,50 @@ export function buildBlockedReasons({
     reasons.push(`未能 auto-merge（verify=${verify} qodana=${qodana} merge=${merge}）`);
   }
 
-  const reasonClass = deriveReasonClass({ verify, qodana, merge, runnerLost });
-  const suppressNotify = shouldSuppressRunnerLostOnlyNotify({
-    runnerLost,
-    runnerLostCount,
+  const reasonClass = deriveReasonClass({
     verify,
     qodana,
     merge,
+    runnerLost,
+    mergeTls,
+    draftRefusal,
   });
+  const suppressNotify =
+    shouldSuppressRunnerLostOnlyNotify({
+      runnerLost,
+      runnerLostCount,
+      verify,
+      qodana,
+      merge,
+    }) ||
+    shouldSuppressMergeTlsFirstNotify({
+      mergeTls,
+      mergeTlsCount,
+      verify,
+      qodana,
+      merge,
+    });
 
-  return { reasons, reasonClass, runnerLost, runnerLostCount, suppressNotify };
+  return {
+    reasons,
+    reasonClass,
+    runnerLost,
+    runnerLostCount,
+    mergeTls,
+    mergeTlsCount,
+    draftRefusal,
+    suppressNotify,
+  };
 }
 
-export function deriveReasonClass({ verify, qodana, merge, runnerLost }) {
+export function deriveReasonClass({
+  verify,
+  qodana,
+  merge,
+  runnerLost,
+  mergeTls = false,
+  draftRefusal = false,
+}) {
   const infraVerifyOnly =
     runnerLost && verify === 'failure' && qodana !== 'failure';
   if (infraVerifyOnly) {
@@ -214,7 +280,10 @@ export function deriveReasonClass({ verify, qodana, merge, runnerLost }) {
   if (verify === 'failure') return REASON_CLASS.VERIFY;
   if (qodana === 'failure') return REASON_CLASS.QODANA;
   if (merge === 'failure') {
-    return runnerLost ? REASON_CLASS.RUNNER_LOST : REASON_CLASS.MERGE;
+    if (runnerLost) return REASON_CLASS.RUNNER_LOST;
+    if (draftRefusal) return REASON_CLASS.PR_IS_DRAFT;
+    if (mergeTls) return REASON_CLASS.MERGE_TLS;
+    return REASON_CLASS.MERGE;
   }
   if (merge === 'skipped') return REASON_CLASS.MERGE_SKIPPED;
   return REASON_CLASS.OTHER;
@@ -242,8 +311,26 @@ export function shouldSuppressRunnerLostOnlyNotify({
   return false;
 }
 
+/**
+ * merge-only GraphQL TLS：首次抑制，重复（≥2）再发「需人工」（对齐 runner-lost）。
+ */
+export function shouldSuppressMergeTlsFirstNotify({
+  mergeTls,
+  mergeTlsCount,
+  verify,
+  qodana,
+  merge,
+}) {
+  if (!mergeTls) return false;
+  if (verify === 'failure' || qodana === 'failure') return false;
+  if (merge !== 'failure') return false;
+  if (mergeTlsCount >= 2) return false;
+  return true;
+}
+
 export function shouldSendBlockedNotify({
   prState,
+  prIsDraft,
   verify,
   qodana,
   merge,
@@ -280,6 +367,17 @@ export function shouldSendBlockedNotify({
     };
   }
 
+  if (shouldSkipNotifyForDraft({ prIsDraft, annotations })) {
+    return {
+      send: false,
+      skipReason: 'pr_is_draft',
+      reasonClass: REASON_CLASS.PR_IS_DRAFT,
+      reasons: [],
+      saveDebounceAtMs: null,
+      debounceFirstSeenAtMs: null,
+    };
+  }
+
   if (shouldSuppressMergeHeadStaleNotify({ annotations })) {
     return {
       send: false,
@@ -293,9 +391,14 @@ export function shouldSendBlockedNotify({
 
   const built = buildBlockedReasons({ verify, qodana, merge, annotations });
   if (built.suppressNotify) {
+    const skipReason = built.runnerLost
+      ? 'runner_lost_first_infra'
+      : built.mergeTls
+        ? 'merge_tls_first_infra'
+        : 'infra_first_suppress';
     return {
       send: false,
-      skipReason: 'runner_lost_first_infra',
+      skipReason,
       reasonClass: built.reasonClass,
       reasons: built.reasons,
       saveDebounceAtMs: null,

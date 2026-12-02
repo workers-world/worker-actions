@@ -40,6 +40,7 @@ function main() {
   const runUrl = env('RUN_URL');
   const annotations = process.env.ANNOTATIONS ?? '';
   const prState = env('PR_STATE');
+  const prIsDraft = env('PR_IS_DRAFT');
   const lastCooldownSentAtMs = parseCooldownTimestamp(process.env.COOLDOWN_SENT_AT);
   const firstBlockedSeenAtMs = parseCooldownTimestamp(process.env.DEBOUNCE_FIRST_SEEN_AT);
 
@@ -52,6 +53,7 @@ function main() {
 
   const decision = shouldSendBlockedNotify({
     prState,
+    prIsDraft,
     verify,
     qodana,
     merge,
