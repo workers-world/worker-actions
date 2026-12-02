@@ -7,7 +7,7 @@
 1. **Org Variable** `QODANA_ENABLED` = `true` / `1` / `yes`（**opt-in**；未设置或为空则全组织跳过 Docker 扫描，见下节）
 2. **Org Secret** `QODANA_TOKEN`（JetBrains Qodana Cloud token）
 3. **workers-world/worker-actions** `master` 含：`worker-qodana-scan.yml`、`.github/actions/qodana-parse/`
-4. 调用方仓库根目录有 **`qodana.yaml`**（`linter` 主版本须与 workflow 中 `qodana-action@v20**.*` 一致，当前为 `2026.2`；Org 未启用 Qodana 时可无）
+4. 调用方仓库根目录有 **`qodana.yaml`**（`linter` 主版本须与 workflow 中 `qodana-action@v20**.*` 一致，当前为 `2026.3`；Org 未启用 Qodana 时可无）
 
 ## Org 级开关（`QODANA_ENABLED`）
 
@@ -179,7 +179,7 @@ Qodana 失败时请在本地用 IDE（全仓上下文）修 blocking，再 `npm 
 | 现象 | workflow 报错 | 修复 |
 |------|----------------|------|
 | 仓根无 `qodana.yaml` | `缺少 qodana.yaml` | 复制 [templates/qodana.yaml](../templates/qodana.yaml) |
-| `qodana.yaml` 无 `linter:`/`image:` | `缺少 linter: 或 image:` | 补 `linter: jetbrains/qodana-js:2026.2` |
+| `qodana.yaml` 无 `linter:`/`image:` | `缺少 linter: 或 image:` | 补 `linter: jetbrains/qodana-js:2026.3` |
 | 日志 / results 含 `Nothing to analyse` | （`v0.4.32+`）**notice + pass**，不调 blocking | 增量 diff 无 TS/JS 变更时的预期行为 |
 | 其它扫描失败 | `Qodana 扫描步骤失败` | 查 `QODANA_TOKEN`、linter 镜像、merge-commit warning |
 

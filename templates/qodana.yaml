@@ -13,4 +13,4 @@ profile:
 # CI 阻断 gate 由 worker-qodana-scan.yml 的 SARIF 解析负责，勿在此写 failureConditions
 #（否则 Qodana Action 会在 parse/PR 评论之前因 failThreshold 退出）。
 
-linter: jetbrains/qodana-js:2026.2
+linter: jetbrains/qodana-js:2026.3

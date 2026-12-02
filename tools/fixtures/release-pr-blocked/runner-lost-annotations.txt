@@ -3,3 +3,6 @@ The self-hosted runner lost communication with the server.
 
 [release-auto-merge] ERROR
 The self-hosted runner lost communication with the server.
+
+[pure-destin-gate] ERROR
+The job has exceeded the maximum execution time of 1m0s

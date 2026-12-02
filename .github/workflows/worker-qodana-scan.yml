@@ -109,11 +109,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f qodana.yaml ]; then
-            echo "::error::仓库根目录缺少 qodana.yaml，Qodana CI 无法扫描。请从 workers-world/worker-actions 的 templates/qodana.yaml 复制到本仓根目录（须含 linter: jetbrains/qodana-js:2026.2）。详见 workers-world/worker-actions docs/qodana-ci.md。"
+            echo "::error::仓库根目录缺少 qodana.yaml，Qodana CI 无法扫描。请从 workers-world/worker-actions 的 templates/qodana.yaml 复制到本仓根目录（须含 linter: jetbrains/qodana-js:2026.3）。详见 workers-world/worker-actions docs/qodana-ci.md。"
             exit 1
           fi
           if ! grep -Eq '^(linter|image):' qodana.yaml; then
-            echo "::error::qodana.yaml 缺少 linter: 或 image: 字段。JetBrains Action 会 fallback 到 qodana init，常导致日志出现 Nothing to analyse 且未生成 qodana.sarif.json。请补 linter: jetbrains/qodana-js:2026.2。"
+            echo "::error::qodana.yaml 缺少 linter: 或 image: 字段。JetBrains Action 会 fallback 到 qodana init，常导致日志出现 Nothing to analyse 且未生成 qodana.sarif.json。请补 linter: jetbrains/qodana-js:2026.3。"
             exit 1
           fi
 
@@ -122,7 +122,7 @@ jobs:
         if: steps.gate.outputs.should_scan == 'true'
         continue-on-error: true
         # 原 @v2026.2 是该仓的移动分支（非 tag），可漂移；pin 到等价 commit（v2026.2.0）
-        uses: JetBrains/qodana-action@3e8d76ff0e0241618abd808682f426afe84bab3f # v2026.2.2
+        uses: JetBrains/qodana-action@aa698739cd4b8204ad53291bea7e16cd75da3c9f # v2026.3.1
         with:
           upload-result: ${{ inputs.upload_to_cloud }}
           artifact-name: qodana-report
