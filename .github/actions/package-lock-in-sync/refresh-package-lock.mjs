@@ -107,7 +107,7 @@ function main() {
       const failure = diagnoseShallowLockFailure(pkg, lockTextAfter, lock);
       if (failure.ok === false && failure.reason === "stale_resolved") {
         console.log(shallowLockFailureMessage(failure));
-        for (const { key, spec } of ww) {
+        for (const { key } of ww) {
           const mod = workersWorldPackageLockPath(key);
           if (fs.existsSync(mod)) fs.rmSync(mod, { recursive: true, force: true });
         }
