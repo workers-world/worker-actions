@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-const token = process.env.GITHUB_TOKEN;
+/** GHA steps often set GH_TOKEN for gh CLI; accept either name. */
+const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
 const repository = process.env.GITHUB_REPOSITORY || '';
 const runId = process.env.GITHUB_RUN_ID;
 const MAX_ANNOTATION_CONCURRENCY = 8;

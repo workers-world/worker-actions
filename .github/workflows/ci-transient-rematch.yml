@@ -89,7 +89,7 @@ jobs:
       - name: Collect annotations for failed run
         id: ann
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ needs.gate.outputs.run_id }}
         run: |
