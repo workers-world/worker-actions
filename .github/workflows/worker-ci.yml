@@ -456,7 +456,7 @@ jobs:
       verify_result: ${{ needs.verify.result }}
       qodana_result: ${{ needs.qodana.result }}
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
-      actions_bundle_ref: actions/v0.2.71
+      actions_bundle_ref: actions/v0.2.75
 
   notify-blocked:
     needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, release-auto-merge]

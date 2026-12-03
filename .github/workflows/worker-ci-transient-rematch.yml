@@ -23,9 +23,9 @@ on:
         type: string
         default: skipped
       actions_bundle_ref:
-        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.71）
+        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.75，须含 tools/lib/transient-ci-rematch.mjs）
         type: string
-        default: actions/v0.2.71
+        default: actions/v0.2.75
     secrets:
       GHA_TOKEN:
         description: 跨仓 checkout worker-actions（未传则用 GITHUB_TOKEN）
