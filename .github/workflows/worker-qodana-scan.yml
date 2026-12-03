@@ -75,7 +75,7 @@ jobs:
           echo "QODANA_CACHE_STATE=${RUNNER_TEMP}/qodana-cache/state.json" >> "$GITHUB_ENV"
 
       - name: Checkout caller repository
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.75
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.76
         with:
           ref: ${{ inputs.head_sha != '' && inputs.head_sha || github.event.pull_request.head.sha }}
           fetch-depth: "0"
@@ -94,7 +94,7 @@ jobs:
 
       - name: Evaluate scan gate
         id: gate
-        uses: workers-world/worker-actions/.github/actions/qodana-scan-gate@actions/v0.2.75
+        uses: workers-world/worker-actions/.github/actions/qodana-scan-gate@actions/v0.2.76
         with:
           org_enabled: ${{ vars.QODANA_ENABLED }}
           base_ref: ${{ inputs.base_ref }}
@@ -121,7 +121,7 @@ jobs:
         id: qodana-scan
         if: steps.gate.outputs.should_scan == 'true'
         continue-on-error: true
-        # 原 @v2026.2 是该仓的移动分支（非 tag），可漂移；pin 到等价 commit（v2026.2.0）
+        # 勿用 @v2026.3 移动分支（非 tag，可漂移）；pin 到 v2026.3.1 tag 对应 commit
         uses: JetBrains/qodana-action@aa698739cd4b8204ad53291bea7e16cd75da3c9f # v2026.3.1
         with:
           upload-result: ${{ inputs.upload_to_cloud }}
@@ -168,7 +168,7 @@ jobs:
       - name: Parse SARIF or skip summary
         id: parse
         if: ${{ !cancelled() }}
-        uses: workers-world/worker-actions/.github/actions/qodana-parse@actions/v0.2.75
+        uses: workers-world/worker-actions/.github/actions/qodana-parse@actions/v0.2.76
         with:
           sarif_file: ${{ steps.resolve.outputs.mode == 'scan' && env.QODANA_SARIF || '' }}
           skip_reason: ${{ steps.resolve.outputs.mode != 'scan' && steps.resolve.outputs.skip_reason || '' }}
@@ -257,7 +257,7 @@ jobs:
 
       - name: Fail on blocking issues
         if: ${{ inputs.fail_on_blocking == true && steps.resolve.outputs.mode == 'scan' && steps.parse.outputs.pass != 'true' }}
-        uses: workers-world/worker-actions/.github/actions/qodana-parse@actions/v0.2.75
+        uses: workers-world/worker-actions/.github/actions/qodana-parse@actions/v0.2.76
         with:
           sarif_file: ${{ env.QODANA_SARIF }}
           head_sha: ${{ inputs.head_sha != '' && inputs.head_sha || github.event.pull_request.head.sha }}
