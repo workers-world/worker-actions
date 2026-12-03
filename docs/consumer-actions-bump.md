@@ -63,7 +63,7 @@ API 返回 **0** 个仓时 workflow **失败**，并提示检查 Phase 2 `dep=wo
 - **仅**消费者仓 `.github/workflows/**` 内文件。
 - **仅**外层 pin：`workers-world/worker-actions/...@actions/v*`（semver）。
 - 同仓多版本 pin **一律**升到新 tag。
-- **不**改 composite / action 内 nested pin；**不**改 `package.json` / lock（仍走现有 sync-lock）。
+- **不**改 composite / action 内 nested pin；**不**改 `package.json` / lock（`bump-consumer.mjs` 在 commit 前 hard-fail 若 manifest 漂移；仍走现有 sync-lock heal）。
 
 ## 已有 bump PR
 

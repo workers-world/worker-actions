@@ -2,6 +2,7 @@ name: Worker CI transient rematch
 
 # 对同一 workflow run（同一 head SHA）在已知瞬时注解下自动 gh run rerun。
 # workflow_call：由 worker-ci 在门禁 failure 后触发；消费者须 pin 含本文件的 actions tag 后生效。
+# Caller（worker-ci ci-transient-rematch job）须含 actions:write + checks:read + contents:read（嵌套 job 权限不可高于 caller；缺任一会 startup_failure）。
 on:
   workflow_call:
     inputs:
@@ -47,7 +48,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout worker-actions tools
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.73
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.74
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref }}
