@@ -5,9 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  ACTIONS_BUMP_MANIFEST_GUARD_PATHS,
+  assertActionsPinBumpLeavesManifestsUnchanged,
+  assertActionsPinBumpOnlyTouchesWorkflows,
   buildAuthenticatedRepoUrl,
   buildBotHeadPushLeaseFlags,
   HEAD_BRANCH,
+  snapshotActionsBumpManifestGuards,
 } from "./bump-consumer.mjs";
 import {
   buildDispositionCommentBody,
@@ -76,6 +80,54 @@ test("maxOuterWorkflowPinTag finds highest outer pin on default branch workflows
     "uses: workers-world/worker-actions/.github/workflows/b.yml@actions/v0.2.41\n",
   );
   assert.equal(maxOuterWorkflowPinTag(wf), "actions/v0.2.41");
+});
+
+test("assertActionsPinBumpLeavesManifestsUnchanged: rejects package.json drift", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-guard-"));
+  const pkgPath = path.join(root, "package.json");
+  fs.writeFileSync(
+    pkgPath,
+    JSON.stringify({
+      dependencies: {
+        framework_sdk_worker: "npm:@workers-world/framework_sdk_worker@0.4.63",
+      },
+    }),
+  );
+  const before = snapshotActionsBumpManifestGuards(root);
+  fs.writeFileSync(
+    pkgPath,
+    JSON.stringify({
+      dependencies: {
+        framework_sdk_worker: "npm:@workers-world/framework_sdk_worker@0.4.64",
+      },
+    }),
+  );
+  assert.throws(
+    () => assertActionsPinBumpLeavesManifestsUnchanged(root, before),
+    /must not modify package\.json/,
+  );
+});
+
+test("assertActionsPinBumpLeavesManifestsUnchanged: pass when manifests unchanged", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-guard-ok-"));
+  fs.writeFileSync(
+    path.join(root, "package.json"),
+    '{"dependencies":{"framework_sdk_worker":"npm:@workers-world/framework_sdk_worker@0.4.63"}}',
+  );
+  const before = snapshotActionsBumpManifestGuards(root);
+  assert.doesNotThrow(() =>
+    assertActionsPinBumpLeavesManifestsUnchanged(root, before),
+  );
+  assert.equal(ACTIONS_BUMP_MANIFEST_GUARD_PATHS.includes("package-lock.json"), true);
+});
+
+test("assertActionsPinBumpOnlyTouchesWorkflows: rejects paths outside workflows", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wf-scope-"));
+  const pkg = path.join(root, "package.json");
+  assert.throws(
+    () => assertActionsPinBumpOnlyTouchesWorkflows(root, [pkg]),
+    /out of scope/,
+  );
 });
 
 test("buildAuthenticatedRepoUrl: x-access-token embed (private consumer clone/push)", () => {
