@@ -252,6 +252,61 @@ function appendSummary(lines) {
   fs.appendFileSync(summaryPath, `${lines.join("\n")}\n`);
 }
 
+/** Paths an actions-only pin bump must never touch (#360 / WW-1088). */
+export const ACTIONS_BUMP_MANIFEST_GUARD_PATHS = [
+  "package.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+];
+
+/**
+ * @param {string} repoRoot consumer clone root
+ * @returns {Record<string, string | null>}
+ */
+export function snapshotActionsBumpManifestGuards(repoRoot) {
+  /** @type {Record<string, string | null>} */
+  const snap = {};
+  for (const rel of ACTIONS_BUMP_MANIFEST_GUARD_PATHS) {
+    const abs = path.join(repoRoot, rel);
+    snap[rel] = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+  }
+  return snap;
+}
+
+/**
+ * Pin-only bump must not rewrite framework_sdk_* in package.json or leave lock stale (#360).
+ *
+ * @param {string} repoRoot
+ * @param {Record<string, string | null>} before
+ */
+export function assertActionsPinBumpLeavesManifestsUnchanged(repoRoot, before) {
+  for (const rel of ACTIONS_BUMP_MANIFEST_GUARD_PATHS) {
+    const abs = path.join(repoRoot, rel);
+    const after = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+    if (after !== before[rel]) {
+      throw new Error(
+        `actions pin bump must not modify ${rel} (SDK/lock drift breaks npm ci; use worker-consumer-sdk-bump + sync-lock)`,
+      );
+    }
+  }
+}
+
+/**
+ * @param {string} repoRoot
+ * @param {string[]} changedAbsPaths absolute paths changed by rewrite
+ */
+export function assertActionsPinBumpOnlyTouchesWorkflows(repoRoot, changedAbsPaths) {
+  for (const abs of changedAbsPaths) {
+    const rel = path.relative(repoRoot, abs).replace(/\\/g, "/");
+    if (!rel.startsWith(".github/workflows/")) {
+      throw new Error(
+        `actions pin bump out of scope: ${rel} (only .github/workflows/** outer pins)`,
+      );
+    }
+  }
+}
+
 /**
  * @param {string} repo owner/name
  * @param {string} tagName actions/vX.Y.Z
@@ -293,6 +348,7 @@ export async function bumpConsumerRepo(repo, tagName, options = {}) {
     );
 
     const workflowsDir = path.join(tmp, ".github", "workflows");
+    const manifestBefore = snapshotActionsBumpManifestGuards(tmp);
     const maxDevPin = maxOuterWorkflowPinTag(workflowsDir);
 
     const listOpenBumpPrs = () =>
@@ -366,6 +422,8 @@ export async function bumpConsumerRepo(repo, tagName, options = {}) {
     }
 
     const { files, totalReplacements } = rewriteWorkflowPinTree(workflowsDir, tagName);
+    assertActionsPinBumpOnlyTouchesWorkflows(tmp, files);
+    assertActionsPinBumpLeavesManifestsUnchanged(tmp, manifestBefore);
 
     if (totalReplacements === 0) {
       const bumpPrs = listOpenBumpPrs();

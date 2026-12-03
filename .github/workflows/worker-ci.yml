@@ -442,9 +442,11 @@ jobs:
         needs.qodana.result == 'failure' ||
         needs.builds-correctness-gate.result == 'failure'
       )
+    # nested worker-ci-transient-rematch rematch job 声明 contents: read；caller 未授予会在整棵 reusable 图 startup 阶段失败（jobs=0）
     permissions:
       actions: write
       checks: read
+      contents: read
     uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@actions/v0.2.73
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
