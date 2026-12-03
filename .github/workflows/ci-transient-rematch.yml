@@ -65,9 +65,9 @@ jobs:
       actions: write
       checks: read
     steps:
-      # composite @actions/v0.2.75；内容 ref 用本 workflow 所在默认分支信任树（非 PR head_sha、非未发布 tag）
+      # composite @actions/v0.2.76；内容 ref 用本 workflow 所在默认分支信任树（非 PR head_sha、非未发布 tag）
       - name: Checkout worker-actions tools (trusted default-branch SHA)
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.75
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.76
         with:
           repository: workers-world/worker-actions
           ref: ${{ github.sha }}
