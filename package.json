@@ -1,6 +1,6 @@
 {
   "name": "@workers-world/worker-actions",
-  "version": "0.2.76",
+  "version": "0.2.77",
   "private": true,
   "description": "workers-world GitHub Actions bundle (tools unit tests at repo root for npm ci / box tests)",
   "scripts": {
@@ -9,4 +9,3 @@
   },
   "license": "MIT"
 }
-
