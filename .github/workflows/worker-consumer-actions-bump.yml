@@ -11,8 +11,16 @@ on:
         description: "Existing actions/vX.Y.Z to bump to"
         required: true
         type: string
+      wave:
+        description: "canary = mok1 only; fleet = full /v1/consumers matrix (tracker only)"
+        required: false
+        type: choice
+        options:
+          - canary
+          - fleet
+        default: canary
       consumer_repo:
-        description: "Optional single consumer (owner/name). Empty = API fanout."
+        description: "Optional single consumer (owner/name). Ignored when wave=fleet."
         required: false
         type: string
         default: ""
@@ -52,7 +60,9 @@ jobs:
       RELEASE_BOT_APP_ID_EFFECTIVE: ${{ vars.RELEASE_BOT_APP_ID || secrets.RELEASE_BOT_APP_ID }}
       TARGET_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
-      CONSUMER_REPO: ${{ github.event_name == 'workflow_dispatch' && inputs.consumer_repo || vars.CONSUMER_REPO || '' }}
+      # WW-1089：create 永远 canary；fleet 仅 workflow_dispatch + wave=fleet（deploy-tracker）
+      WAVE: ${{ github.event_name == 'workflow_dispatch' && inputs.wave || 'canary' }}
+      INPUT_CONSUMER_REPO: ${{ github.event_name == 'workflow_dispatch' && inputs.consumer_repo || '' }}
       CONSUMERS_API_BASE: ${{ vars.CONSUMERS_API_BASE || 'https://deploy.mailworld.uk' }}
       CONSUMERS_DEP: ${{ vars.CONSUMERS_DEP || 'worker-actions' }}
       CONSUMERS_STATUS: ${{ vars.CONSUMERS_STATUS || 'upgradable' }}
@@ -67,9 +77,28 @@ jobs:
           fi
           echo "target_tag=${TARGET_TAG}" >> "$GITHUB_OUTPUT"
 
-      - id: env
+      - name: Resolve wave + consumer matrix source
+        id: env
+        env:
+          WAVE: ${{ env.WAVE }}
+          INPUT_CONSUMER_REPO: ${{ env.INPUT_CONSUMER_REPO }}
+          DRY_RUN: ${{ env.DRY_RUN }}
         run: |
+          set -euo pipefail
           echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+          echo "wave=${WAVE}" >> "$GITHUB_OUTPUT"
+          if [ "${WAVE}" = "fleet" ]; then
+            # 宽队列：忽略 Org Variable CONSUMER_REPO 与单仓 input
+            echo "consumer_repo=" >> "$GITHUB_OUTPUT"
+            echo "::notice title=consumer-actions-bump::wave=fleet → /v1/consumers 全量矩阵（忽略 CONSUMER_REPO）"
+          elif [ -n "${INPUT_CONSUMER_REPO}" ]; then
+            echo "consumer_repo=${INPUT_CONSUMER_REPO}" >> "$GITHUB_OUTPUT"
+            echo "::notice title=consumer-actions-bump::wave=canary → consumer_repo=${INPUT_CONSUMER_REPO}"
+          else
+            # create / canary 默认只打 mok1（不再回落 Org Variable 以免误舰队）
+            echo "consumer_repo=workers-world/mok1" >> "$GITHUB_OUTPUT"
+            echo "::notice title=consumer-actions-bump::wave=canary → 默认 workers-world/mok1"
+          fi
 
       - uses: actions/checkout@v7.0.1
         with:
@@ -124,7 +153,7 @@ jobs:
         id: resolve
         if: steps.require-annotated-tag.outputs.skip != 'true'
         env:
-          CONSUMER_REPO: ${{ env.CONSUMER_REPO }}
+          CONSUMER_REPO: ${{ steps.env.outputs.consumer_repo }}
           CONSUMERS_API_BASE: ${{ env.CONSUMERS_API_BASE }}
           CONSUMERS_DEP: ${{ env.CONSUMERS_DEP }}
           CONSUMERS_STATUS: ${{ env.CONSUMERS_STATUS }}
