@@ -6,11 +6,20 @@
 
 | 来源 | 行为 |
 |------|------|
-| **`create`**（`ref_type=tag` 且 `actions/v*`） | 主路径；**仅 annotated tag**（`git ref` 的 `object.type=tag`）。轻量 tag → `::notice` 跳过 |
-| **`workflow_dispatch`** | 手动指定已有 `actions/vX.Y.Z` + 可选单仓 / `dry_run` |
+| **`create`**（`ref_type=tag` 且 `actions/v*`） | **永远 canary**：只 pin `workers-world/mok1`（WW-1089）。**仅 annotated tag**（`git ref` 的 `object.type=tag`）。轻量 tag → `::notice` 跳过 |
+| **`workflow_dispatch`** | `wave=canary|fleet` + 已有 `actions/vX.Y.Z`；**宽队列 fleet 只应由 deploy-tracker** 在 mok1 CI 转绿后发起 |
 | **`release published`** | **不监听**（避免与现有 Release 流双开 PR） |
 
 Kill switch：仓库或 Org Variable **`ACTIONS_AUTO_BUMP=false`** 时整个 workflow 不跑。
+
+### Wave（WW-1089）
+
+| wave | 谁触发 | 矩阵 |
+|------|--------|------|
+| **canary** | `create` 默认；或 `workflow_dispatch` + 可选 `consumer_repo` | 默认 `workers-world/mok1`；**不再**回落 Org Variable `CONSUMER_REPO` 以免误舰队 |
+| **fleet** | 仅 `workflow_dispatch`（deploy-tracker `07-fanout-bump`） | `/v1/consumers` 全量；**忽略** `CONSUMER_REPO` 与 `consumer_repo` |
+
+mok1 官方 CI 转绿是 **deploy-tracker `SdkReleaseWorkflow` 06-mok1-canary** 硬闸；本 workflow 的 P1/P2 **不是**该闸。
 
 ## Fleet pin gate（P1 / P2）
 
