@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -80,6 +81,29 @@ test('transient rematch workflow advertises cap and backoff', () => {
   );
   assert.match(wf, /MAX_REMATCH_ATTEMPTS|attempt.*3|run_attempt/);
   assert.match(wf, /sleep|backoff|BACKOFF/i);
+});
+
+test('worker-ci-transient-rematch default actions_bundle_ref contains rematch module', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
+    'utf8',
+  );
+  const m = wf.match(/actions_bundle_ref:[\s\S]*?default:\s*(actions\/v[\d.]+)/);
+  assert.ok(m, 'expected actions_bundle_ref default tag');
+  const tag = m[1];
+  assert.notEqual(tag, 'actions/v0.2.71', 'v0.2.71 predates tools/lib/transient-ci-rematch.mjs');
+  execSync(`git cat-file -e ${tag}:tools/lib/transient-ci-rematch.mjs`, {
+    cwd: root,
+    stdio: 'pipe',
+  });
+});
+
+test('worker-ci rematch job pins actions_bundle_ref to tag with rematch module', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
+  const m = wf.match(/ci-transient-rematch:[\s\S]*?actions_bundle_ref:\s*(actions\/v[\d.]+)/);
+  assert.ok(m, 'expected ci-transient-rematch actions_bundle_ref');
+  assert.notEqual(m[1], 'actions/v0.2.71');
+  execSync(`git cat-file -e ${m[1]}:tools/lib/transient-ci-rematch.mjs`, { cwd: root, stdio: 'pipe' });
 });
 
 test('ci-transient-rematch checks out trusted github.sha tools tree, not actions tag', () => {
