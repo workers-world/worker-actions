@@ -83,6 +83,25 @@ test('transient rematch workflow advertises cap and backoff', () => {
   assert.match(wf, /sleep|backoff|BACKOFF/i);
 });
 
+test('worker-ci-transient-rematch gh run rerun targets caller repo from .ww-gha cwd', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
+    'utf8',
+  );
+  const idx = wf.indexOf('name: Maybe rerun workflow (transient only, cap + backoff)');
+  assert.notEqual(idx, -1, 'expected Maybe rerun workflow step');
+  const rerunStep = wf.slice(idx);
+  assert.match(rerunStep, /working-directory:\s*\.ww-gha/);
+  const namesCallerRepo =
+    /GH_REPO:\s*\$\{\{\s*github\.repository\s*\}\}/.test(rerunStep) ||
+    /['"]run['"]\s*,\s*['"]rerun['"][\s\S]*['"]-R['"]/.test(rerunStep);
+  assert.ok(
+    namesCallerRepo,
+    'gh run rerun from .ww-gha must set GH_REPO or pass -R for the calling repository',
+  );
+  assert.match(rerunStep, /gh run rerun|execFileSync\('gh', \['run', 'rerun'/);
+});
+
 test('worker-ci-transient-rematch default actions_bundle_ref contains rematch module', () => {
   const wf = fs.readFileSync(
     path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
