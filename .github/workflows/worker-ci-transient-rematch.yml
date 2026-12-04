@@ -76,6 +76,7 @@ jobs:
         working-directory: .ww-gha
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           ANNOTATIONS: ${{ steps.ann.outputs.text }}
           HEAD_SHA: ${{ inputs.head_sha }}
           RUN_ID: ${{ github.run_id }}
