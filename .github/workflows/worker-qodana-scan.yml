@@ -122,7 +122,7 @@ jobs:
         if: steps.gate.outputs.should_scan == 'true'
         continue-on-error: true
         # 勿用 @v2026.3 移动分支（非 tag，可漂移）；pin 到 v2026.3.1 tag 对应 commit
-        uses: JetBrains/qodana-action@aa698739cd4b8204ad53291bea7e16cd75da3c9f # v2026.3.1
+        uses: JetBrains/qodana-action@ebc36052f1e11cb3d0c02c2de950d70d538d9e30 # v2026.3.2
         with:
           upload-result: ${{ inputs.upload_to_cloud }}
           artifact-name: qodana-report
