@@ -48,7 +48,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout worker-actions tools
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.76
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.77
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref }}
@@ -76,6 +76,7 @@ jobs:
         working-directory: .ww-gha
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           ANNOTATIONS: ${{ steps.ann.outputs.text }}
           HEAD_SHA: ${{ inputs.head_sha }}
           RUN_ID: ${{ github.run_id }}
