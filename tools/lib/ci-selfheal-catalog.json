@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "signatures": [
+    {
+      "id": "ci.code.test.assertion",
+      "class": "code",
+      "tier": "B",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "测试断言失败",
+      "match": { "source": "annotation", "op": "regex", "value": "AssertionError" }
+    },
+    {
+      "id": "ci.code.test.npm_fail",
+      "class": "code",
+      "tier": "B",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "npm test 失败",
+      "match": { "source": "annotation", "op": "regex", "value": "\\bnpm test\\b.*\\bfail" }
+    },
+    {
+      "id": "ci.code.test.summary_failed",
+      "class": "code",
+      "tier": "B",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "测试汇总失败",
+      "match": { "source": "annotation", "op": "regex", "value": "Tests?:\\s+\\d+\\s+failed" }
+    },
+    {
+      "id": "ci.config.lock.refresh",
+      "class": "config",
+      "tier": "C",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "lock refresh 冲突",
+      "match": { "source": "annotation", "op": "regex", "value": "lock-?refresh" }
+    },
+    {
+      "id": "ci.config.lock.drift",
+      "class": "config",
+      "tier": "C",
+      "action": "update_branch",
+      "owner": "user",
+      "enabled": true,
+      "cap": 1,
+      "label": "package-lock 与 package.json 漂移",
+      "match": {
+        "source": "annotation",
+        "op": "regex",
+        "value": "package-lock.*package\\.json|package\\.json.*package-lock|does not match.*package\\.json"
+      }
+    },
+    {
+      "id": "ci.config.lock.mismatch",
+      "class": "config",
+      "tier": "C",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "LOCK 校验不匹配",
+      "match": { "source": "annotation", "op": "regex", "value": "LOCK_.*MISMATCH" }
+    },
+    {
+      "id": "ci.config.pkg.unresolved",
+      "class": "config",
+      "tier": "C",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "未解析 @workers-world 依赖",
+      "match": { "source": "annotation", "op": "regex", "value": "未解析.*@workers-world" }
+    },
+    {
+      "id": "ci.config.cf.not_enrolled",
+      "class": "config",
+      "tier": "C",
+      "action": "escalate_human",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 0,
+      "label": "Cloudflare Builds 未接入仓",
+      "match": {
+        "source": "annotation",
+        "op": "regex",
+        "value": "等待 Workers Builds check 超时|Workers Builds check 超时|correctness.?gate.*超时"
+      }
+    },
+    {
+      "id": "ci.infra.runner.lost_communication",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "runner",
+      "enabled": true,
+      "cap": 2,
+      "label": "self-hosted runner 失联",
+      "match": {
+        "source": "annotation",
+        "op": "includes",
+        "value": "The self-hosted runner lost communication with the server"
+      }
+    },
+    {
+      "id": "ci.infra.job.timeout",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "runner",
+      "enabled": true,
+      "cap": 2,
+      "label": "job 执行超时（瞬时）",
+      "match": {
+        "source": "annotation",
+        "op": "includes",
+        "value": "The job has exceeded the maximum execution time of 1m0s"
+      }
+    },
+    {
+      "id": "ci.infra.logs.blob_not_found",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 2,
+      "label": "job 日志 BlobNotFound",
+      "match": { "source": "annotation", "op": "regex", "value": "BlobNotFound|BlobNotFoundError|The specified blob does not exist" }
+    },
+    {
+      "id": "ci.infra.runner.setup_job",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "runner",
+      "enabled": true,
+      "cap": 2,
+      "label": "Set up job / runner 自有阶段失败",
+      "match": {
+        "source": "annotation",
+        "op": "regex",
+        "value": "Failed to load\\s+actions/[^\\s]+/action\\.yml|##\\[error\\]\\s*Set up job"
+      }
+    },
+    {
+      "id": "ci.infra.checkout.truncated_action",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "runner",
+      "enabled": true,
+      "cap": 2,
+      "label": "actions/checkout 截断或瞬时失败",
+      "match": {
+        "source": "annotation",
+        "op": "regex",
+        "value": "actions/checkout.*(?:truncated|unexpected EOF|GnuTLS|Connection reset|ECONNRESET)"
+      }
+    },
+    {
+      "id": "ci.hung.job.no_log_update",
+      "class": "hung",
+      "tier": "A",
+      "action": "cancel_rerun",
+      "owner": "runner",
+      "enabled": true,
+      "cap": 1,
+      "label": "job 无日志心跳（卡死）",
+      "match": { "source": "heartbeat", "op": "absent", "value": "log_update" }
+    },
+    {
+      "id": "ci.hung.run.queued_orphan",
+      "class": "hung",
+      "tier": "A",
+      "action": "force_cancel_rerun",
+      "owner": "runner",
+      "enabled": true,
+      "cap": 1,
+      "label": "queued 孤儿 run（等离线 runner）",
+      "match": { "source": "heartbeat", "op": "equals", "value": "queued_orphan" }
+    },
+    {
+      "id": "ci.check.cf.missing",
+      "class": "check",
+      "tier": "C",
+      "action": "escalate_human",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 0,
+      "label": "缺少 Workers Builds check",
+      "match": { "source": "check_name", "op": "absent", "value": "Workers Builds:" }
+    },
+    {
+      "id": "ci.infra.sandbox.rev1_crash",
+      "class": "infra",
+      "tier": "A",
+      "action": "rev1_requeue",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 2,
+      "label": "rev1 沙箱崩溃",
+      "match": {
+        "source": "log",
+        "op": "regex",
+        "value": "sandbox.*(crash|OOM|killed|died)|OpenCodeHarness.*(disconnect|destroyed).*before.*verdict"
+      }
+    },
+    {
+      "id": "ci.unknown.unclassified.none",
+      "class": "unknown",
+      "tier": "C",
+      "action": "escalate_human",
+      "owner": "user",
+      "enabled": true,
+      "cap": 0,
+      "label": "未分类失败",
+      "match": { "source": "annotation", "op": "equals", "value": "__unclassified__" }
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  CLASS_TO_TIER,
+  SIGNATURE_ID_RE,
+  classifyFailureText,
+  loadCatalog,
+  validateCatalog,
+} from './ci-selfheal-catalog.mjs';
+
+test('catalog loads and passes schema gate', () => {
+  const catalog = loadCatalog(true);
+  assert.equal(catalog.version, 1);
+  assert.ok(catalog.signatures.length >= 10);
+  assert.deepEqual(validateCatalog(catalog), []);
+});
+
+test('every signature id matches four-segment formula', () => {
+  const { signatures } = loadCatalog();
+  for (const s of signatures) {
+    assert.match(s.id, SIGNATURE_ID_RE, s.id);
+    assert.equal(s.tier, CLASS_TO_TIER[s.class], s.id);
+  }
+});
+
+test('ids are unique', () => {
+  const ids = loadCatalog().signatures.map((s) => s.id);
+  assert.equal(ids.length, new Set(ids).size);
+});
+
+test('classify runner lost → infra rematch candidate', () => {
+  const text = 'The self-hosted runner lost communication with the server.';
+  const r = classifyFailureText(text);
+  assert.equal(r.rematchCandidate?.id, 'ci.infra.runner.lost_communication');
+  assert.equal(r.veto, null);
+});
+
+test('classify assertion vetoes rematch even with runner lost', () => {
+  const text =
+    'The self-hosted runner lost communication with the server.\nAssertionError: expected 1 to equal 2\n';
+  const r = classifyFailureText(text);
+  assert.equal(r.veto?.id, 'ci.code.test.assertion');
+  assert.ok(r.rematchCandidate);
+});
+
+test('classify blob not found', () => {
+  const r = classifyFailureText('Error: BlobNotFound: The specified blob does not exist');
+  assert.equal(r.rematchCandidate?.id, 'ci.infra.logs.blob_not_found');
+});
+
+test('validateCatalog rejects bad id', () => {
+  const bad = {
+    version: 1,
+    signatures: [
+      {
+        id: 'BAD',
+        class: 'infra',
+        tier: 'A',
+        action: 'rerun_failed',
+        owner: 'runner',
+        enabled: true,
+        cap: 2,
+        label: 'x',
+        match: { source: 'annotation', op: 'includes', value: 'x' },
+      },
+    ],
+  };
+  const errors = validateCatalog(bad);
+  assert.ok(errors.some((e) => e.includes('id')));
+});

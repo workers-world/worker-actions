@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       head_sha:
-        description: PR head commit SHA（与 run 一致，用于日志）
+        description: PR head commit SHA（须为 40 位全量 hex 且与 run head 一致；短 SHA 会使 SHA 闸判 sha_invalid 并停用 rematch）
         type: string
         required: true
       verify_result:
@@ -48,7 +48,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout worker-actions tools
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.77
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.78
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref }}
@@ -100,16 +100,40 @@ jobs:
           const annotations = process.env.ANNOTATIONS ?? '';
           const runAttempt = Number(process.env.RUN_ATTEMPT || '1');
           let msSincePrevious = null;
-          if (runAttempt > 1) {
+          let runBranch = '';
+          try {
+            const runJson = execFileSync(
+              'gh',
+              ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`],
+              { encoding: 'utf8' },
+            );
+            const runMeta = JSON.parse(runJson);
+            runBranch = String(runMeta.head_branch || '');
+            if (runAttempt > 1 && runMeta.run_started_at) {
+              msSincePrevious = Date.now() - Date.parse(runMeta.run_started_at);
+            }
+          } catch {
+            msSincePrevious = null;
+          }
+
+          // 写前 SHA 闸：run.head_sha 是触发时固化值（恒等于 HEAD_SHA），不能自证「tip 未前进」；
+          // 真实可比的是失败 run 所在分支（PR head 分支或 push 分支）的当前 tip。
+          // tip 拉取失败（含 fork PR / 分支已删 / API 故障）按 fail-open 处理：不拦 rerun，summary 记 current: (unset)。
+          let CURRENT_HEAD_SHA = '';
+          if (runBranch) {
             try {
-              const json = execFileSync(
+              CURRENT_HEAD_SHA = execFileSync(
                 'gh',
-                ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.run_started_at'],
+                [
+                  'api',
+                  `repos/${process.env.GITHUB_REPOSITORY}/branches/${encodeURIComponent(runBranch)}`,
+                  '--jq',
+                  '.commit.sha',
+                ],
                 { encoding: 'utf8' },
               ).trim();
-              msSincePrevious = Date.now() - Date.parse(json);
             } catch {
-              msSincePrevious = null;
+              CURRENT_HEAD_SHA = '';
             }
           }
 
@@ -117,6 +141,8 @@ jobs:
             annotations,
             runAttempt,
             msSincePreviousAttempt: msSincePrevious,
+            failedHeadSha: process.env.HEAD_SHA,
+            currentHeadSha: CURRENT_HEAD_SHA || null,
           });
 
           const summary = [
@@ -125,8 +151,11 @@ jobs:
             '| field | value |',
             '|---|---|',
             `| head_sha | \`${process.env.HEAD_SHA}\` |`,
+            `| current_head_sha | \`${CURRENT_HEAD_SHA || '(unset)'}\` |`,
             `| run_id | ${process.env.RUN_ID} |`,
             `| run_attempt | ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS} |`,
+            `| signature | \`${decision.signatureId ?? ''}\` |`,
+            `| veto | \`${decision.vetoId ?? ''}\` |`,
             `| verify/lint/qodana/builds | ${process.env.VERIFY} / ${process.env.LINT} / ${process.env.QODANA} / ${process.env.BUILDS} |`,
             `| decision | **${decision.reason}** (rematch=${decision.rematch}) |`,
           ].join('\n');
@@ -143,6 +172,37 @@ jobs:
             await new Promise((r) => setTimeout(r, sleepMs));
           }
 
+          // 二次 SHA 闸（sleep 后 tip 可能又变）：重新拉分支 tip，勿用固化的 run.head_sha 自证
+          if (CURRENT_HEAD_SHA && runBranch) {
+            let tip = CURRENT_HEAD_SHA;
+            try {
+              tip = execFileSync(
+                'gh',
+                [
+                  'api',
+                  `repos/${process.env.GITHUB_REPOSITORY}/branches/${encodeURIComponent(runBranch)}`,
+                  '--jq',
+                  '.commit.sha',
+                ],
+                { encoding: 'utf8' },
+              ).trim();
+            } catch { /* 拉取失败沿用 sleep 前 tip */ }
+            const again = evaluateTransientRematch({
+              annotations,
+              runAttempt,
+              failedHeadSha: process.env.HEAD_SHA,
+              currentHeadSha: tip,
+            });
+            if (!again.rematch) {
+              console.log(`Skip rerun after backoff: ${again.reason}`);
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                `\nrevalidate after backoff: **${again.reason}**\n`,
+              );
+              process.exit(0);
+            }
+          }
+
           execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
-          console.log('Triggered gh run rerun --failed');
+          console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
           EOF
