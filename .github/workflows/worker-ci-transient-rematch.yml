@@ -113,10 +113,56 @@ jobs:
             }
           }
 
+          // 写前再校验：PR/分支 tip 若已前进，勿 rerun 旧 SHA（concurrency 会冲掉新 CI）
+          let CURRENT_HEAD_SHA = '';
+          try {
+            const prJson = execFileSync(
+              'gh',
+              [
+                'pr',
+                'list',
+                '--repo',
+                process.env.GITHUB_REPOSITORY,
+                '--state',
+                'open',
+                '--search',
+                process.env.HEAD_SHA,
+                '--json',
+                'number,headRefOid,url',
+                '--limit',
+                '5',
+              ],
+              { encoding: 'utf8' },
+            );
+            const prs = JSON.parse(prJson);
+            const hit = Array.isArray(prs)
+              ? prs.find((p) => String(p.headRefOid || '').toLowerCase() === String(process.env.HEAD_SHA || '').toLowerCase())
+              : null;
+            if (hit?.number) {
+              const live = execFileSync(
+                'gh',
+                ['pr', 'view', String(hit.number), '--repo', process.env.GITHUB_REPOSITORY, '--json', 'headRefOid', '--jq', '.headRefOid'],
+                { encoding: 'utf8' },
+              ).trim();
+              CURRENT_HEAD_SHA = live;
+            } else {
+              // 无关联 open PR：用失败 run 当前 head_sha 再拉一次（仍须与 HEAD_SHA 一致）
+              CURRENT_HEAD_SHA = execFileSync(
+                'gh',
+                ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.head_sha'],
+                { encoding: 'utf8' },
+              ).trim();
+            }
+          } catch {
+            CURRENT_HEAD_SHA = '';
+          }
+
           const decision = evaluateTransientRematch({
             annotations,
             runAttempt,
             msSincePreviousAttempt: msSincePrevious,
+            failedHeadSha: process.env.HEAD_SHA,
+            currentHeadSha: CURRENT_HEAD_SHA || null,
           });
 
           const summary = [
@@ -125,8 +171,11 @@ jobs:
             '| field | value |',
             '|---|---|',
             `| head_sha | \`${process.env.HEAD_SHA}\` |`,
+            `| current_head_sha | \`${CURRENT_HEAD_SHA || '(unset)'}\` |`,
             `| run_id | ${process.env.RUN_ID} |`,
             `| run_attempt | ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS} |`,
+            `| signature | \`${decision.signatureId ?? ''}\` |`,
+            `| veto | \`${decision.vetoId ?? ''}\` |`,
             `| verify/lint/qodana/builds | ${process.env.VERIFY} / ${process.env.LINT} / ${process.env.QODANA} / ${process.env.BUILDS} |`,
             `| decision | **${decision.reason}** (rematch=${decision.rematch}) |`,
           ].join('\n');
@@ -143,6 +192,32 @@ jobs:
             await new Promise((r) => setTimeout(r, sleepMs));
           }
 
+          // 二次 SHA 闸（sleep 后 tip 可能又变）
+          if (CURRENT_HEAD_SHA) {
+            let tip = CURRENT_HEAD_SHA;
+            try {
+              tip = execFileSync(
+                'gh',
+                ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.head_sha'],
+                { encoding: 'utf8' },
+              ).trim();
+            } catch { /* keep */ }
+            const again = evaluateTransientRematch({
+              annotations,
+              runAttempt,
+              failedHeadSha: process.env.HEAD_SHA,
+              currentHeadSha: tip,
+            });
+            if (!again.rematch) {
+              console.log(`Skip rerun after backoff: ${again.reason}`);
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                `\nrevalidate after backoff: **${again.reason}**\n`,
+              );
+              process.exit(0);
+            }
+          }
+
           execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
-          console.log('Triggered gh run rerun --failed');
+          console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
           EOF

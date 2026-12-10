@@ -137,10 +137,65 @@ jobs:
             }
           }
 
+          let CURRENT_HEAD_SHA = '';
+          try {
+            CURRENT_HEAD_SHA = execFileSync(
+              'gh',
+              ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.head_sha'],
+              { encoding: 'utf8' },
+            ).trim();
+            // 若有 open PR 指向该 SHA，再拉 live tip
+            const prJson = execFileSync(
+              'gh',
+              [
+                'pr',
+                'list',
+                '--repo',
+                process.env.GITHUB_REPOSITORY,
+                '--state',
+                'open',
+                '--json',
+                'number,headRefOid',
+                '--limit',
+                '20',
+              ],
+              { encoding: 'utf8' },
+            );
+            const prs = JSON.parse(prJson);
+            const hit = Array.isArray(prs)
+              ? prs.find(
+                  (p) =>
+                    String(p.headRefOid || '').toLowerCase() ===
+                    String(process.env.HEAD_SHA || '').toLowerCase(),
+                )
+              : null;
+            if (hit?.number) {
+              CURRENT_HEAD_SHA = execFileSync(
+                'gh',
+                [
+                  'pr',
+                  'view',
+                  String(hit.number),
+                  '--repo',
+                  process.env.GITHUB_REPOSITORY,
+                  '--json',
+                  'headRefOid',
+                  '--jq',
+                  '.headRefOid',
+                ],
+                { encoding: 'utf8' },
+              ).trim();
+            }
+          } catch {
+            CURRENT_HEAD_SHA = process.env.HEAD_SHA || '';
+          }
+
           const decision = evaluateTransientRematch({
             annotations,
             runAttempt,
             msSincePreviousAttempt: msSincePrevious,
+            failedHeadSha: process.env.HEAD_SHA,
+            currentHeadSha: CURRENT_HEAD_SHA || null,
           });
 
           const wfName = process.env.WORKFLOW_NAME ?? '';
@@ -148,6 +203,8 @@ jobs:
             '## ci-transient-rematch',
             '',
             `workflow: \`${wfName}\` attempt ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS}`,
+            `signature: \`${decision.signatureId ?? ''}\` veto: \`${decision.vetoId ?? ''}\``,
+            `head_sha: \`${process.env.HEAD_SHA}\` current: \`${CURRENT_HEAD_SHA || '(unset)'}\``,
             `decision: **${decision.reason}** (rematch=${decision.rematch})`,
           ].join('\n');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
