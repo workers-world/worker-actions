@@ -72,6 +72,32 @@ test('blob not found is rematchable', () => {
   assert.equal(d.reason, 'ci.infra.logs.blob_not_found');
 });
 
+test('canceled jobs are not auto-rematchable（可能来自 concurrency cancel，勿冲掉新 CI）', () => {
+  const d = evaluateTransientRematch({
+    annotations: '[verify] ERROR\nError: The operation was canceled.\n',
+    runAttempt: 1,
+  });
+  assert.equal(d.rematch, false);
+});
+
+test('scheduled mode refuses platform-owned infra (blob_not_found)', () => {
+  const d = evaluateTransientRematch({
+    annotations: '[verify] ERROR\nBlobNotFound: The specified blob does not exist\n',
+    runAttempt: 1,
+    mode: 'scheduled',
+  });
+  assert.equal(d.rematch, false);
+});
+
+test('scheduled mode allows runner-owned lost_communication with cap 1', () => {
+  const ann = readFixture('runner-lost-annotations.txt');
+  const ok = evaluateTransientRematch({ annotations: ann, runAttempt: 1, mode: 'scheduled' });
+  assert.equal(ok.rematch, true);
+  const capped = evaluateTransientRematch({ annotations: ann, runAttempt: 2, mode: 'scheduled' });
+  assert.equal(capped.rematch, false);
+  assert.equal(capped.reason, 'attempt_cap');
+});
+
 test('attempt cap blocks fourth rerun', () => {
   const ann = readFixture('runner-lost-annotations.txt');
   const d = evaluateTransientRematch({ annotations: ann, runAttempt: MAX_REMATCH_ATTEMPTS });
@@ -143,6 +169,9 @@ test('worker-ci-transient-rematch revalidates head sha before rerun', () => {
   );
   assert.match(wf, /currentHeadSha|CURRENT_HEAD_SHA|sha_superseded/);
   assert.match(wf, /failedHeadSha|HEAD_SHA/);
+  // tip 必须取分支 API（真实 tip），不能拿固化的 run.head_sha 自证「未前进」
+  assert.match(wf, /encodeURIComponent\(runBranch\)/);
+  assert.doesNotMatch(wf, /'--jq',\s*'\.head_sha'/);
 });
 
 test('worker-ci-transient-rematch gh run rerun targets caller repo from .ww-gha cwd', () => {
@@ -203,4 +232,24 @@ test('ci-transient-rematch revalidates head sha before rerun', () => {
     'utf8',
   );
   assert.match(wf, /currentHeadSha|CURRENT_HEAD_SHA|sha_superseded/);
+  assert.match(wf, /encodeURIComponent\(runBranch\)/);
+  assert.doesNotMatch(wf, /'--jq',\s*'\.head_sha'/);
+});
+
+test('ci-transient-rematch has post-backoff second sha gate（与 worker 版对齐）', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(wf, /revalidate after backoff/);
+});
+
+test('ci-transient-rematch watches pin-align schedule and passes scheduled mode', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(wf, /Dev-track actions pin align/);
+  assert.match(wf, /mode:\s*rematchMode|mode: rematchMode/);
+  assert.match(wf, /WORKFLOW_EVENT/);
 });

@@ -8,6 +8,7 @@ on:
     workflows:
       - CI
       - Worker verify dogfood
+      - Dev-track actions pin align
     types: [completed]
     branches:
       - master
@@ -25,7 +26,7 @@ jobs:
       github.event.workflow_run.repository.full_name == 'workers-world/worker-actions' &&
       github.event.workflow_run.head_repository.id == github.repository_id &&
       github.event.workflow_run.head_repository.fork == false &&
-      contains(fromJSON('["CI","Worker verify dogfood"]'), github.event.workflow_run.name)
+      contains(fromJSON('["CI","Worker verify dogfood","Dev-track actions pin align"]'), github.event.workflow_run.name)
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
@@ -75,16 +76,18 @@ jobs:
           persist-credentials: "false"
 
       - name: Confirm failed run still belongs to this repository
+        id: runmeta
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ needs.gate.outputs.run_id }}
         run: |
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
-            --jq '{repo: .repository.full_name, conclusion: .conclusion, head_fork: .head_repository.fork, head_repo: .head_repository.full_name}' \
+            --jq '{repo: .repository.full_name, conclusion: .conclusion, head_fork: .head_repository.fork, head_repo: .head_repository.full_name, head_branch: (.head_branch // "")}' \
             > /tmp/run-meta.json
           jq -e '.repo == $repo and .head_fork == false and .head_repo == $repo and .conclusion == "failure"' \
             --arg repo "${GITHUB_REPOSITORY}" /tmp/run-meta.json >/dev/null
+          echo "head_branch=$(jq -r '.head_branch' /tmp/run-meta.json)" >> "$GITHUB_OUTPUT"
 
       - name: Collect annotations for failed run
         id: ann
@@ -106,10 +109,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ANNOTATIONS: ${{ steps.ann.outputs.text }}
           HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+          RUN_BRANCH: ${{ steps.runmeta.outputs.head_branch }}
           RUN_ID: ${{ needs.gate.outputs.run_id }}
           RUN_ATTEMPT: ${{ needs.gate.outputs.run_attempt }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          WORKFLOW_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           node --input-type=module <<'EOF'
@@ -137,72 +142,44 @@ jobs:
             }
           }
 
+          // 写前 SHA 闸：run.head_sha 是触发时固化值（恒等于 HEAD_SHA），不能自证「tip 未前进」；
+          // 真实可比的是失败 run 所在分支（PR head 分支或 push 分支）的当前 tip。
+          // tip 拉取失败（含分支已删 / API 故障）按 fail-open 处理：不拦 rerun，summary 记 current: (unset)。
           let CURRENT_HEAD_SHA = '';
-          try {
-            CURRENT_HEAD_SHA = execFileSync(
-              'gh',
-              ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.head_sha'],
-              { encoding: 'utf8' },
-            ).trim();
-            // 若有 open PR 指向该 SHA，再拉 live tip
-            const prJson = execFileSync(
-              'gh',
-              [
-                'pr',
-                'list',
-                '--repo',
-                process.env.GITHUB_REPOSITORY,
-                '--state',
-                'open',
-                '--json',
-                'number,headRefOid',
-                '--limit',
-                '20',
-              ],
-              { encoding: 'utf8' },
-            );
-            const prs = JSON.parse(prJson);
-            const hit = Array.isArray(prs)
-              ? prs.find(
-                  (p) =>
-                    String(p.headRefOid || '').toLowerCase() ===
-                    String(process.env.HEAD_SHA || '').toLowerCase(),
-                )
-              : null;
-            if (hit?.number) {
+          const runBranch = String(process.env.RUN_BRANCH || '').trim();
+          if (runBranch) {
+            try {
               CURRENT_HEAD_SHA = execFileSync(
                 'gh',
                 [
-                  'pr',
-                  'view',
-                  String(hit.number),
-                  '--repo',
-                  process.env.GITHUB_REPOSITORY,
-                  '--json',
-                  'headRefOid',
+                  'api',
+                  `repos/${process.env.GITHUB_REPOSITORY}/branches/${encodeURIComponent(runBranch)}`,
                   '--jq',
-                  '.headRefOid',
+                  '.commit.sha',
                 ],
                 { encoding: 'utf8' },
               ).trim();
+            } catch {
+              CURRENT_HEAD_SHA = '';
             }
-          } catch {
-            CURRENT_HEAD_SHA = process.env.HEAD_SHA || '';
           }
 
+          const eventName = process.env.WORKFLOW_EVENT || '';
+          const rematchMode = eventName === 'schedule' ? 'scheduled' : 'pr';
           const decision = evaluateTransientRematch({
             annotations,
             runAttempt,
             msSincePreviousAttempt: msSincePrevious,
             failedHeadSha: process.env.HEAD_SHA,
             currentHeadSha: CURRENT_HEAD_SHA || null,
+            mode: rematchMode,
           });
 
           const wfName = process.env.WORKFLOW_NAME ?? '';
           const summary = [
             '## ci-transient-rematch',
             '',
-            `workflow: \`${wfName}\` attempt ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS}`,
+            `workflow: \`${wfName}\` event=\`${eventName || '?'}\` mode=\`${rematchMode}\` attempt ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS}`,
             `signature: \`${decision.signatureId ?? ''}\` veto: \`${decision.vetoId ?? ''}\``,
             `head_sha: \`${process.env.HEAD_SHA}\` current: \`${CURRENT_HEAD_SHA || '(unset)'}\``,
             `decision: **${decision.reason}** (rematch=${decision.rematch})`,
@@ -219,5 +196,37 @@ jobs:
             await new Promise((r) => setTimeout(r, sleepMs));
           }
 
+          // 二次 SHA 闸（sleep 后 tip 可能又变）：重新拉分支 tip，勿用固化的 run.head_sha 自证
+          if (CURRENT_HEAD_SHA && runBranch) {
+            let tip = CURRENT_HEAD_SHA;
+            try {
+              tip = execFileSync(
+                'gh',
+                [
+                  'api',
+                  `repos/${process.env.GITHUB_REPOSITORY}/branches/${encodeURIComponent(runBranch)}`,
+                  '--jq',
+                  '.commit.sha',
+                ],
+                { encoding: 'utf8' },
+              ).trim();
+            } catch { /* 拉取失败沿用 sleep 前 tip */ }
+            const again = evaluateTransientRematch({
+              annotations,
+              runAttempt,
+              failedHeadSha: process.env.HEAD_SHA,
+              currentHeadSha: tip,
+            });
+            if (!again.rematch) {
+              console.log(`Skip rerun after backoff: ${again.reason}`);
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                `\nrevalidate after backoff: **${again.reason}**\n`,
+              );
+              process.exit(0);
+            }
+          }
+
           execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
+          console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
           EOF

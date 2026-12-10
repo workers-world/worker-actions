@@ -197,6 +197,9 @@ export function matchRule(match, ctx) {
 export function classifyFailureText(text, opts = {}) {
   const catalog = loadCatalog();
   const allowedSources = new Set(opts.sources ?? ['annotation', 'log', 'job_step']);
+  /** @type {Set<string> | null} */
+  const rematchOwners =
+    opts.rematchOwners == null ? null : new Set(opts.rematchOwners);
   const ctx = {
     text: String(text ?? ''),
     heartbeat: opts.heartbeat,
@@ -223,7 +226,8 @@ export function classifyFailureText(text, opts = {}) {
       (h) =>
         h.class === 'infra' &&
         h.action === 'rerun_failed' &&
-        !VETO_OWNERS.has(h.owner),
+        !VETO_OWNERS.has(h.owner) &&
+        (rematchOwners == null || rematchOwners.has(h.owner)),
     ) ?? null;
 
   let primary = veto ?? rematchCandidate ?? hits[0] ?? null;

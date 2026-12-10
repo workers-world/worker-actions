@@ -150,7 +150,7 @@
       "match": {
         "source": "annotation",
         "op": "regex",
-        "value": "Failed to load\\s+actions/[^\\s]+/action\\.yml|##\\[error\\]\\s*Set up job|Error: The operation was canceled\\."
+        "value": "Failed to load\\s+actions/[^\\s]+/action\\.yml|##\\[error\\]\\s*Set up job"
       }
     },
     {

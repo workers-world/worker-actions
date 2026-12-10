@@ -78,6 +78,7 @@ export function assertHeadShaStillCurrent({ failedHeadSha, currentHeadSha } = {}
  *   msSincePreviousAttempt?: number | null,
  *   failedHeadSha?: string | null,
  *   currentHeadSha?: string | null,
+ *   mode?: 'pr' | 'scheduled',
  * }} ctx
  * @returns {{
  *   rematch: boolean,
@@ -93,6 +94,7 @@ export function evaluateTransientRematch({
   msSincePreviousAttempt = null,
   failedHeadSha = null,
   currentHeadSha = null,
+  mode = 'pr',
 } = {}) {
   const shaGate = assertHeadShaStillCurrent({ failedHeadSha, currentHeadSha });
   if (!shaGate.ok) {
@@ -105,7 +107,10 @@ export function evaluateTransientRematch({
     };
   }
 
-  const { hits, veto, rematchCandidate, primary } = classifyFailureText(annotations);
+  const scheduled = mode === 'scheduled';
+  const { hits, veto, rematchCandidate, primary } = classifyFailureText(annotations, {
+    rematchOwners: scheduled ? ['runner'] : undefined,
+  });
   const hitIds = hits.map((h) => h.id);
 
   // 混合失败一票否决：任意 code/config/user 命中 → 整 run 不 rematch
@@ -131,7 +136,11 @@ export function evaluateTransientRematch({
     };
   }
 
-  const cap = Number.isInteger(rematchCandidate.cap) ? rematchCandidate.cap : MAX_REMATCH_ATTEMPTS - 1;
+  let cap = Number.isInteger(rematchCandidate.cap) ? rematchCandidate.cap : MAX_REMATCH_ATTEMPTS - 1;
+  // scheduled：只允许 1 次额外 rerun（cap 压成 1）
+  if (scheduled) {
+    cap = Math.min(cap, 1);
+  }
   // catalog cap = 允许的额外 rerun 次数；runAttempt 1-based，attempt>=3 等价旧 MAX
   const maxAttempt = Math.min(MAX_REMATCH_ATTEMPTS, cap + 1);
   if (runAttempt >= maxAttempt) {
