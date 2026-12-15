@@ -23,9 +23,9 @@ on:
         type: string
         default: skipped
       actions_bundle_ref:
-        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.75，须含 tools/lib/transient-ci-rematch.mjs）
+        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.80，须含 tools/lib/transient-ci-rematch.mjs + catalog）
         type: string
-        default: actions/v0.2.75
+        default: actions/v0.2.80
     secrets:
       GHA_TOKEN:
         description: 跨仓 checkout worker-actions（未传则用 GITHUB_TOKEN）
@@ -40,7 +40,8 @@ jobs:
       contains(fromJSON('["failure"]'), inputs.workflow_lint_result) ||
       contains(fromJSON('["failure"]'), inputs.qodana_result) ||
       contains(fromJSON('["failure"]'), inputs.builds_gate_result)
-    runs-on: ubuntu-latest
+    # 私有仓跟 GHA_RUNNER：hosted billing/spending 失败时 ubuntu-latest 无法启动（与 pure-destin-gate #389 同因）
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       actions: write

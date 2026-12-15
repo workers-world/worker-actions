@@ -213,7 +213,23 @@ test('worker-ci rematch job pins actions_bundle_ref to tag with rematch module',
   const m = wf.match(/ci-transient-rematch:[\s\S]*?actions_bundle_ref:\s*(actions\/v[\d.]+)/);
   assert.ok(m, 'expected ci-transient-rematch actions_bundle_ref');
   assert.notEqual(m[1], 'actions/v0.2.71');
+  assert.notEqual(m[1], 'actions/v0.2.75', 'v0.2.75 predates ci-selfheal-catalog.json');
   execSync(`git cat-file -e ${m[1]}:tools/lib/transient-ci-rematch.mjs`, { cwd: root, stdio: 'pipe' });
+  execSync(`git cat-file -e ${m[1]}:tools/lib/ci-selfheal-catalog.json`, { cwd: root, stdio: 'pipe' });
+});
+
+test('worker-ci rematch covers feature→destin as well as Release PR→master', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
+  const block = wf.match(/ci-transient-rematch:[\s\S]*?(?=\n  [a-z]|\n*$)/);
+  assert.ok(block, 'expected ci-transient-rematch job block');
+  const body = block[0];
+  assert.match(body, /startsWith\(github\.base_ref,\s*'dev_'\)/);
+  assert.match(body, /github\.base_ref == 'master'/);
+  // feature head 使 release_track=false，但 verify 仍跑；rematch 不得再硬性要求 release_track
+  assert.doesNotMatch(
+    body,
+    /needs\.pure-destin-gate\.outputs\.release_track == 'true'/,
+  );
 });
 
 test('ci-transient-rematch checks out trusted github.sha tools tree, not actions tag', () => {
