@@ -154,8 +154,10 @@ jobs:
   # 调整触发范围时请同步改：qodana / ai-pr-review / release-auto-merge / notify-blocked / ci-summary
   # push 上 ensure-release-pr 使用相同 release_track；push verify/sync-lock 仍接受任意 dev_* 前缀。
   pure-destin-gate:
-    # 无 checkout，只做分支名分类；高峰时不与 verify 抢自托管槽（#213 / PGREQ transient gate）
-    runs-on: ubuntu-latest
+    # 无 checkout，只做分支名分类。#347 曾固定 ubuntu-latest 以免抢自托管槽（#213），
+    # 但 org hosted billing/spending limit 会让整棵 worker-ci 在门岗即失败（ww#293）。
+    # 秒级 bash 门岗占槽可忽略；私有仓跟 GHA_RUNNER（与 push-admission / ci-summary 一致）。
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions: {}
     outputs:

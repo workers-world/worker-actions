@@ -61,7 +61,12 @@ test('worker-ci pure-destin-gate bash pattern stays aligned with PURE_DEV_BRANCH
 const CRITICAL_RUNS_ON_JOBS = [
   {
     file: 'worker-ci.yml',
-    patterns: ['push-admission:', 'builds-correctness-gate:', 'ci-summary:'],
+    patterns: [
+      'pure-destin-gate:',
+      'push-admission:',
+      'builds-correctness-gate:',
+      'ci-summary:',
+    ],
   },
   {
     file: 'worker-ensure-release-pr.yml',
@@ -81,11 +86,8 @@ const CRITICAL_RUNS_ON_JOBS = [
   },
 ];
 
-test('worker-ci pure-destin-gate runs on ubuntu-latest (no self-hosted slot)', () => {
+test('worker-ci pure-destin-gate keeps relaxed timeout (peak queue / billing fallback)', () => {
   const source = fs.readFileSync(path.join(workflowsDir, 'worker-ci.yml'), 'utf8');
-  const m = source.match(/pure-destin-gate:[\s\S]*?runs-on:\s*(.+)$/m);
-  assert.ok(m, 'expected pure-destin-gate runs-on');
-  assert.equal(m[1].trim(), 'ubuntu-latest');
   const t = source.match(/pure-destin-gate:[\s\S]*?timeout-minutes:\s*(\d+)/m);
   assert.ok(t, 'expected pure-destin-gate timeout');
   assert.ok(Number(t[1]) >= 5, 'pure-destin-gate timeout should cover peak runner queue');
