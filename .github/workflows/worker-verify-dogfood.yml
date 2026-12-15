@@ -126,7 +126,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && (env.HEAL_LOCK == 'true' && format('refs/heads/{0}', github.event.pull_request.head.ref) || github.event.pull_request.head.sha) || github.ref }}
           token: ${{ steps.bot-token.outputs.token || secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
           registry-url: https://npm.pkg.github.com
@@ -270,7 +270,7 @@ jobs:
           fi
           echo "run_npm=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         if: steps.npm_scope.outputs.run_npm == 'true'
         id: setup_node
         with:
