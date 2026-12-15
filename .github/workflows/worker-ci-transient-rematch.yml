@@ -214,6 +214,35 @@ jobs:
             }
           }
 
-          execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
-          console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
+          // In-run rematch 与目标 run 同生命周期：GitHub 拒绝对仍 in_progress 的 run 调
+          // rerun（「already running」）。常见于 rematch 自身尚未结束、或并行 ci-summary。
+          // 软退出 0，避免 rematch job 再标红；真正自愈靠消费者 workflow_run rematch
+          // （见 market-qa-agent ci-transient-rematch.yml / worker-actions dogfood）。
+          try {
+            execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], {
+              stdio: 'inherit',
+            });
+            console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
+          } catch (err) {
+            const msg = [
+              err && err.stderr,
+              err && err.stdout,
+              err && err.message,
+              String(err),
+            ]
+              .filter(Boolean)
+              .join('\n');
+            if (/already running|cannot be rerun/i.test(msg)) {
+              console.log(
+                `Defer rerun: workflow still running (expected while in-run rematch is active); ` +
+                  `signature=${decision.signatureId}. Prefer workflow_run rematch after completion.`,
+              );
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                `\ndefer: **already_running** (in-run rematch cannot rerun its own run)\n`,
+              );
+              process.exit(0);
+            }
+            throw err;
+          }
           EOF
