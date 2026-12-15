@@ -225,10 +225,12 @@ test('worker-ci rematch covers feature→destin as well as Release PR→master',
   const body = block[0];
   assert.match(body, /startsWith\(github\.base_ref,\s*'dev_'\)/);
   assert.match(body, /github\.base_ref == 'master'/);
-  // feature head 使 release_track=false，但 verify 仍跑；rematch 不得再硬性要求 release_track
-  assert.doesNotMatch(
+  // release_track 仅用于 push ensure 臂；PR 路径不得整段硬性要求（feature head）
+  const trackHits = body.match(/needs\.pure-destin-gate\.outputs\.release_track == 'true'/g) || [];
+  assert.equal(trackHits.length, 1, 'release_track only on push ensure arm');
+  assert.match(
     body,
-    /needs\.pure-destin-gate\.outputs\.release_track == 'true'/,
+    /github\.event_name == 'push'[\s\S]*needs\.pure-destin-gate\.outputs\.release_track == 'true'[\s\S]*needs\.ensure-release-pr\.result == 'failure'/,
   );
 });
 
@@ -246,6 +248,32 @@ test('worker-ci rematch waits on release-auto-merge and rematches merge failure'
   );
   assert.match(rematchWf, /merge_result:/);
   assert.match(rematchWf, /inputs\.merge_result/);
+});
+
+test('worker-ci rematch covers push ensure-release-pr failure', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
+  const block = wf.match(/ci-transient-rematch:[\s\S]*?(?=\n  [a-z]|\n*$)/);
+  assert.ok(block, 'expected ci-transient-rematch job block');
+  const body = block[0];
+  assert.match(body, /needs:\s*\[[^\]]*ensure-release-pr/);
+  assert.match(body, /github\.event_name == 'push'/);
+  assert.match(body, /needs\.ensure-release-pr\.result == 'failure'/);
+  assert.match(body, /ensure_result:\s*\$\{\{\s*needs\.ensure-release-pr\.result\s*\}\}/);
+  const rematchWf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(rematchWf, /ensure_result:/);
+  assert.match(rematchWf, /inputs\.ensure_result/);
+});
+
+test('ensure-release-pr times out hung gh pr create and recovers if PR exists', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ensure-release-pr.yml'),
+    'utf8',
+  );
+  assert.match(wf, /timeout 180 gh pr create/);
+  assert.match(wf, /treating as success/);
 });
 
 test('ci-transient-rematch checks out trusted github.sha tools tree, not actions tag', () => {
