@@ -430,38 +430,53 @@ jobs:
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
 
   ci-transient-rematch:
-    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, ci-failure-comment]
-    # Release PR（head=destin→master）与 feature→destin 均跑 verify；瞬时失联须 rematch。
-    # 勿要求 release_track：feature head（chore/* 等）gate 为 false，但 verify 仍执行（lib-newbook-worker#103）。
+    # 须等 release-auto-merge：仅 verify 绿、merge 因 runner 失联失败时也要 rematch（lib-newbook-worker#105）。
+    # 须等 ensure-release-pr：push 上 sync-master 后 runner 失联（strategy-monitor#110）原先不进 rematch。
+    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, ci-failure-comment, release-auto-merge, ensure-release-pr]
+    # Release PR / feature→destin PR：瞬时失联 rematch（勿绑 release_track，见 lib-newbook-worker#103）。
+    # push 纯 destin：ensure-release-pr failure 也评估（bot sync 推 tip 后常无第二次 CI）。
     if: |
       always() &&
-      github.event_name == 'pull_request' &&
-      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
       (
-        github.base_ref == 'master' ||
-        startsWith(github.base_ref, 'dev_')
-      ) &&
-      (
-        needs.workflow-lint.result == 'failure' ||
-        needs.verify.result == 'failure' ||
-        needs.qodana.result == 'failure' ||
-        needs.builds-correctness-gate.result == 'failure'
+        (
+          github.event_name == 'pull_request' &&
+          contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (
+            github.base_ref == 'master' ||
+            startsWith(github.base_ref, 'dev_')
+          ) &&
+          (
+            needs.workflow-lint.result == 'failure' ||
+            needs.verify.result == 'failure' ||
+            needs.qodana.result == 'failure' ||
+            needs.builds-correctness-gate.result == 'failure' ||
+            needs.release-auto-merge.result == 'failure'
+          )
+        ) ||
+        (
+          github.event_name == 'push' &&
+          needs.pure-destin-gate.outputs.release_track == 'true' &&
+          needs.ensure-release-pr.result == 'failure'
+        )
       )
     # nested worker-ci-transient-rematch rematch job 声明 contents: read；caller 未授予会在整棵 reusable 图 startup 阶段失败（jobs=0）
     permissions:
       actions: write
       checks: read
       contents: read
-    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@2267a4f2e680a674c98061d5c34b1a711ba8aa82
+    # d696685 = rematch ensure_result + merge_result（SHA pin 至下一 actions/v0.2.x tag）
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@d6966852ff39f3be86faf16d2710d5e359301814
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
     with:
-      head_sha: ${{ github.event.pull_request.head.sha }}
+      head_sha: ${{ github.event.pull_request.head.sha || github.sha }}
       workflow_lint_result: ${{ needs.workflow-lint.result }}
       verify_result: ${{ needs.verify.result }}
       qodana_result: ${{ needs.qodana.result }}
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
+      merge_result: ${{ needs.release-auto-merge.result }}
+      ensure_result: ${{ needs.ensure-release-pr.result }}
       actions_bundle_ref: actions/v0.2.80
 
   notify-blocked:

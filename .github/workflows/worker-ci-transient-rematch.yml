@@ -22,6 +22,14 @@ on:
       builds_gate_result:
         type: string
         default: skipped
+      merge_result:
+        description: release-auto-merge job result（failure 时与 verify 等一并评估瞬时 rematch）
+        type: string
+        default: skipped
+      ensure_result:
+        description: ensure-release-pr job result（push 上 failure 时评估瞬时 rematch；strategy-monitor#110）
+        type: string
+        default: skipped
       actions_bundle_ref:
         description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.80，须含 tools/lib/transient-ci-rematch.mjs + catalog）
         type: string
@@ -39,7 +47,9 @@ jobs:
       contains(fromJSON('["failure"]'), inputs.verify_result) ||
       contains(fromJSON('["failure"]'), inputs.workflow_lint_result) ||
       contains(fromJSON('["failure"]'), inputs.qodana_result) ||
-      contains(fromJSON('["failure"]'), inputs.builds_gate_result)
+      contains(fromJSON('["failure"]'), inputs.builds_gate_result) ||
+      contains(fromJSON('["failure"]'), inputs.merge_result) ||
+      contains(fromJSON('["failure"]'), inputs.ensure_result)
     # 私有仓跟 GHA_RUNNER：hosted billing/spending 失败时 ubuntu-latest 无法启动（与 pure-destin-gate #389 同因）
     runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
