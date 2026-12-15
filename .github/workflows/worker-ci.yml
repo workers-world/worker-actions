@@ -453,7 +453,7 @@ jobs:
       actions: write
       checks: read
       contents: read
-    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@2267a4f2e680a674c98061d5c34b1a711ba8aa82
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
     with:
