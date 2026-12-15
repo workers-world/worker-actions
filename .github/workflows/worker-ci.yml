@@ -430,7 +430,8 @@ jobs:
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
 
   ci-transient-rematch:
-    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, ci-failure-comment]
+    # 须等 release-auto-merge：仅 verify 绿、merge 因 runner 失联失败时也要 rematch（lib-newbook-worker#105）。
+    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, ci-failure-comment, release-auto-merge]
     # Release PR（head=destin→master）与 feature→destin 均跑 verify；瞬时失联须 rematch。
     # 勿要求 release_track：feature head（chore/* 等）gate 为 false，但 verify 仍执行（lib-newbook-worker#103）。
     if: |
@@ -446,14 +447,16 @@ jobs:
         needs.workflow-lint.result == 'failure' ||
         needs.verify.result == 'failure' ||
         needs.qodana.result == 'failure' ||
-        needs.builds-correctness-gate.result == 'failure'
+        needs.builds-correctness-gate.result == 'failure' ||
+        needs.release-auto-merge.result == 'failure'
       )
     # nested worker-ci-transient-rematch rematch job 声明 contents: read；caller 未授予会在整棵 reusable 图 startup 阶段失败（jobs=0）
     permissions:
       actions: write
       checks: read
       contents: read
-    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@2267a4f2e680a674c98061d5c34b1a711ba8aa82
+    # 37cba12 = rematch merge_result input（SHA pin 至下一 actions/v0.2.x tag）
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@37cba1234990d06d45941468573955397a582a76
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
     with:
@@ -462,6 +465,7 @@ jobs:
       verify_result: ${{ needs.verify.result }}
       qodana_result: ${{ needs.qodana.result }}
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
+      merge_result: ${{ needs.release-auto-merge.result }}
       actions_bundle_ref: actions/v0.2.80
 
   notify-blocked:

@@ -232,6 +232,22 @@ test('worker-ci rematch covers feature→destin as well as Release PR→master',
   );
 });
 
+test('worker-ci rematch waits on release-auto-merge and rematches merge failure', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
+  const block = wf.match(/ci-transient-rematch:[\s\S]*?(?=\n  [a-z]|\n*$)/);
+  assert.ok(block, 'expected ci-transient-rematch job block');
+  const body = block[0];
+  assert.match(body, /needs:\s*\[[^\]]*release-auto-merge/);
+  assert.match(body, /needs\.release-auto-merge\.result == 'failure'/);
+  assert.match(body, /merge_result:\s*\$\{\{\s*needs\.release-auto-merge\.result\s*\}\}/);
+  const rematchWf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(rematchWf, /merge_result:/);
+  assert.match(rematchWf, /inputs\.merge_result/);
+});
+
 test('ci-transient-rematch checks out trusted github.sha tools tree, not actions tag', () => {
   const wf = fs.readFileSync(
     path.join(root, '.github/workflows/ci-transient-rematch.yml'),
