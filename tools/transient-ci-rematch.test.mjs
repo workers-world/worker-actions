@@ -313,3 +313,14 @@ test('ci-transient-rematch watches pin-align schedule and passes scheduled mode'
   assert.match(wf, /mode:\s*rematchMode|mode: rematchMode/);
   assert.match(wf, /WORKFLOW_EVENT/);
 });
+
+test('worker-ci-transient-rematch soft-defers already-running rerun', () => {
+  const rematchWf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(rematchWf, /already running\|cannot be rerun/i);
+  assert.match(rematchWf, /Defer rerun: workflow still running/);
+  assert.match(rematchWf, /already_running/);
+  assert.match(rematchWf, /process\.exit\(0\)/);
+});
