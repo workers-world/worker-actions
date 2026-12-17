@@ -139,6 +139,21 @@
       "match": { "source": "annotation", "op": "regex", "value": "BlobNotFound|BlobNotFoundError|The specified blob does not exist" }
     },
     {
+      "id": "ci.infra.github.graphql_platform_transient",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 2,
+      "label": "GitHub GraphQL 平台瞬时错误（Something went wrong）",
+      "match": {
+        "source": "annotation",
+        "op": "includes",
+        "value": "Something went wrong while executing your query"
+      }
+    },
+    {
       "id": "ci.infra.runner.setup_job",
       "class": "infra",
       "tier": "A",

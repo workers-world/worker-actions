@@ -48,6 +48,14 @@ test('classify blob not found', () => {
   assert.equal(r.rematchCandidate?.id, 'ci.infra.logs.blob_not_found');
 });
 
+test('classify GraphQL platform Something went wrong → rematch candidate', () => {
+  const text =
+    '##[error]gh pr merge 失败\nGraphQL: Something went wrong while executing your query on 2026-12-17T09:17:27Z. Please include `6D19:1FE49B:AC97E:12CCA5:6B23A8A6` when reporting this issue.\n';
+  const r = classifyFailureText(text);
+  assert.equal(r.rematchCandidate?.id, 'ci.infra.github.graphql_platform_transient');
+  assert.equal(r.veto, null);
+});
+
 test('validateCatalog rejects bad id', () => {
   const bad = {
     version: 1,

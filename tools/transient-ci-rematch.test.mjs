@@ -72,6 +72,16 @@ test('blob not found is rematchable', () => {
   assert.equal(d.reason, 'ci.infra.logs.blob_not_found');
 });
 
+test('GraphQL platform Something went wrong is rematchable (release-auto-merge)', () => {
+  const d = evaluateTransientRematch({
+    annotations:
+      '[release-auto-merge] ERROR\nGraphQL: Something went wrong while executing your query on 2026-12-17T09:17:27Z\n',
+    runAttempt: 1,
+  });
+  assert.equal(d.rematch, true);
+  assert.equal(d.reason, 'ci.infra.github.graphql_platform_transient');
+});
+
 test('canceled jobs are not auto-rematchable（可能来自 concurrency cancel，勿冲掉新 CI）', () => {
   const d = evaluateTransientRematch({
     annotations: '[verify] ERROR\nError: The operation was canceled.\n',

@@ -1,5 +1,5 @@
 /**
- * Release auto-merge 守卫：草稿 skip、GraphQL TLS never-sent 分类（WW-1080 / #352）。
+ * Release auto-merge 守卫：草稿 skip、GraphQL 瞬时错误有界重试（WW-1080 / #352 / WW-1580）。
  * 与 worker-release-auto-merge.yml 步骤内 bash 字面量保持一致（契约测试核对）。
  */
 
@@ -15,11 +15,18 @@ export const DRAFT_MERGE_REFUSAL_MARKER = 'Pull Request is still a draft';
 /** YAML / annotations 契约标记：GraphQL TLS handshake（请求未发出）。 */
 export const GRAPHQL_TLS_HANDSHAKE_MARKER = 'TLS handshake timeout';
 
+/**
+ * YAML / annotations 契约标记：GitHub GraphQL 平台瞬时错误（请求可能已到服务端）。
+ * 例：`GraphQL: Something went wrong while executing your query on …`
+ */
+export const GRAPHQL_PLATFORM_TRANSIENT_MARKER = 'Something went wrong while executing your query';
+
 const DRAFT_MERGE_REFUSAL_RE = /Pull Request is still a draft/i;
 const GRAPHQL_TLS_HANDSHAKE_RE = /TLS handshake timeout/i;
 /** 更窄：仅 api.github.com/graphql 的 Post TLS（与票面官方日志一致）。 */
 const GRAPHQL_TLS_POST_RE =
   /Post\s+"https:\/\/api\.github\.com\/graphql":\s*net\/http:\s*TLS handshake timeout/i;
+const GRAPHQL_PLATFORM_TRANSIENT_RE = /Something went wrong while executing your query/i;
 
 /**
  * @param {{ state?: string, isDraft?: boolean | string | null }} input
@@ -62,6 +69,22 @@ export function isNeverSentGithubGraphqlError(text) {
   return GRAPHQL_TLS_HANDSHAKE_RE.test(t);
 }
 
+/**
+ * GitHub GraphQL 平台瞬时故障（5xx 风格）。请求可能已到达服务端；
+ * merge 重试前须 reconcile「是否已 MERGED」（与 YAML 对齐）。
+ */
+export function isGithubGraphqlPlatformTransientError(text) {
+  return GRAPHQL_PLATFORM_TRANSIENT_RE.test(String(text ?? ''));
+}
+
+/**
+ * auto-merge 有界重试：never-sent TLS + GraphQL 平台瞬时错误。
+ * 不含 connection reset / read timeout / merge conflict 等确定性失败。
+ */
+export function isRetryableGithubGraphqlError(text) {
+  return isNeverSentGithubGraphqlError(text) || isGithubGraphqlPlatformTransientError(text);
+}
+
 export function isGraphqlTlsHandshakeError(text) {
   return isNeverSentGithubGraphqlError(text);
 }
@@ -84,13 +107,23 @@ export function evaluateMergeAttemptFailure({
   if (isDraftRefusal || isDraftMergeRefusal(errorText)) {
     return { action: 'success_skip_draft', reason: 'still_a_draft' };
   }
-  if (!isNeverSentGithubGraphqlError(errorText)) {
+  if (!isRetryableGithubGraphqlError(errorText)) {
     return { action: 'fail', reason: 'non_retryable' };
   }
   if (attempt >= MERGE_TLS_MAX_ATTEMPTS) {
-    return { action: 'fail', reason: 'tls_attempt_cap' };
+    return {
+      action: 'fail',
+      reason: isGithubGraphqlPlatformTransientError(errorText)
+        ? 'platform_attempt_cap'
+        : 'tls_attempt_cap',
+    };
   }
-  return { action: 'retry', reason: 'tls_handshake' };
+  return {
+    action: 'retry',
+    reason: isGithubGraphqlPlatformTransientError(errorText)
+      ? 'graphql_platform'
+      : 'tls_handshake',
+  };
 }
 
 export function mergeTlsBackoffSecondsBeforeAttempt(attempt) {
