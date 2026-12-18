@@ -125,8 +125,12 @@ jobs:
             MAX_REMATCH_ATTEMPTS,
             rematchSleepMsBeforeRerun,
           } from './tools/lib/transient-ci-rematch.mjs';
+          import {
+            mergeAnnotationsWithFailedLogs,
+            readFailedJobLogs,
+          } from './tools/lib/rematch-failed-logs.mjs';
 
-          const annotations = process.env.ANNOTATIONS ?? '';
+          let annotations = process.env.ANNOTATIONS ?? '';
           const runAttempt = Number(process.env.RUN_ATTEMPT || '1');
           let msSincePrevious = null;
           if (runAttempt > 1) {
@@ -166,7 +170,7 @@ jobs:
 
           const eventName = process.env.WORKFLOW_EVENT || '';
           const rematchMode = eventName === 'schedule' ? 'scheduled' : 'pr';
-          const decision = evaluateTransientRematch({
+          let decision = evaluateTransientRematch({
             annotations,
             runAttempt,
             msSincePreviousAttempt: msSincePrevious,
@@ -174,13 +178,29 @@ jobs:
             currentHeadSha: CURRENT_HEAD_SHA || null,
             mode: rematchMode,
           });
+          let usedFailedLogs = false;
+          if (!decision.rematch && decision.reason === 'ci.unknown.unclassified.none') {
+            const logs = readFailedJobLogs(process.env.RUN_ID);
+            if (logs) {
+              annotations = mergeAnnotationsWithFailedLogs(annotations, logs);
+              usedFailedLogs = true;
+              decision = evaluateTransientRematch({
+                annotations,
+                runAttempt,
+                msSincePreviousAttempt: msSincePrevious,
+                failedHeadSha: process.env.HEAD_SHA,
+                currentHeadSha: CURRENT_HEAD_SHA || null,
+                mode: rematchMode,
+              });
+            }
+          }
 
           const wfName = process.env.WORKFLOW_NAME ?? '';
           const summary = [
             '## ci-transient-rematch',
             '',
             `workflow: \`${wfName}\` event=\`${eventName || '?'}\` mode=\`${rematchMode}\` attempt ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS}`,
-            `signature: \`${decision.signatureId ?? ''}\` veto: \`${decision.vetoId ?? ''}\``,
+            `signature: \`${decision.signatureId ?? ''}\` veto: \`${decision.vetoId ?? ''}\` failed_logs=${usedFailedLogs}`,
             `head_sha: \`${process.env.HEAD_SHA}\` current: \`${CURRENT_HEAD_SHA || '(unset)'}\``,
             `decision: **${decision.reason}** (rematch=${decision.rematch})`,
           ].join('\n');
@@ -216,6 +236,7 @@ jobs:
               runAttempt,
               failedHeadSha: process.env.HEAD_SHA,
               currentHeadSha: tip,
+              mode: rematchMode,
             });
             if (!again.rematch) {
               console.log(`Skip rerun after backoff: ${again.reason}`);

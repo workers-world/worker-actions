@@ -82,6 +82,16 @@ test('GraphQL platform Something went wrong is rematchable (release-auto-merge)'
   assert.equal(d.reason, 'ci.infra.github.graphql_platform_transient');
 });
 
+test('GH API connection timed out in failed job logs is rematchable', () => {
+  const d = evaluateTransientRematch({
+    annotations:
+      '[release-pr / ensure-release-pr / ensure] ERROR\nProcess completed with exit code 1.\n--- failed job logs ---\nGet "https://api.github.com/repos/workers-world/market-qa-agent/compare/master...dev_00_06_00": read tcp 172.30.0.2:47380->198.18.128.3:443: read: connection timed out\n',
+    runAttempt: 1,
+  });
+  assert.equal(d.rematch, true);
+  assert.equal(d.reason, 'ci.infra.github.api_connection_timeout');
+});
+
 test('canceled jobs are not auto-rematchable（可能来自 concurrency cancel，勿冲掉新 CI）', () => {
   const d = evaluateTransientRematch({
     annotations: '[verify] ERROR\nError: The operation was canceled.\n',
