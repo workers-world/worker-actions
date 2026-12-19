@@ -82,6 +82,16 @@ test('GraphQL platform Something went wrong is rematchable (release-auto-merge)'
   assert.equal(d.reason, 'ci.infra.github.graphql_platform_transient');
 });
 
+test('GH API connection timed out in failed job logs is rematchable', () => {
+  const d = evaluateTransientRematch({
+    annotations:
+      '[release-pr / ensure-release-pr / ensure] ERROR\nProcess completed with exit code 1.\n--- failed job logs ---\nGet "https://api.github.com/repos/workers-world/market-qa-agent/compare/master...dev_00_06_00": read tcp 172.30.0.2:47380->198.18.128.3:443: read: connection timed out\n',
+    runAttempt: 1,
+  });
+  assert.equal(d.rematch, true);
+  assert.equal(d.reason, 'ci.infra.github.api_connection_timeout');
+});
+
 test('canceled jobs are not auto-rematchable（可能来自 concurrency cancel，勿冲掉新 CI）', () => {
   const d = evaluateTransientRematch({
     annotations: '[verify] ERROR\nError: The operation was canceled.\n',
@@ -208,8 +218,8 @@ test('worker-ci-transient-rematch default actions_bundle_ref contains rematch mo
     path.join(root, '.github/workflows/worker-ci-transient-rematch.yml'),
     'utf8',
   );
-  const m = wf.match(/actions_bundle_ref:[\s\S]*?default:\s*(actions\/v[\d.]+)/);
-  assert.ok(m, 'expected actions_bundle_ref default tag');
+  const m = wf.match(/actions_bundle_ref:[\s\S]*?default:\s*(actions\/v[\d.]+|[0-9a-f]{40})/);
+  assert.ok(m, 'expected actions_bundle_ref default tag or 40-char SHA');
   const tag = m[1];
   assert.notEqual(tag, 'actions/v0.2.71', 'v0.2.71 predates tools/lib/transient-ci-rematch.mjs');
   execSync(`git cat-file -e ${tag}:tools/lib/transient-ci-rematch.mjs`, {
@@ -218,14 +228,34 @@ test('worker-ci-transient-rematch default actions_bundle_ref contains rematch mo
   });
 });
 
-test('worker-ci rematch job pins actions_bundle_ref to tag with rematch module', () => {
+test('worker-ci rematch job pins actions_bundle_ref to tag/SHA with rematch module', () => {
   const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
-  const m = wf.match(/ci-transient-rematch:[\s\S]*?actions_bundle_ref:\s*(actions\/v[\d.]+)/);
+  const m = wf.match(
+    /ci-transient-rematch:[\s\S]*?actions_bundle_ref:\s*(actions\/v[\d.]+|[0-9a-f]{40})/,
+  );
   assert.ok(m, 'expected ci-transient-rematch actions_bundle_ref');
   assert.notEqual(m[1], 'actions/v0.2.71');
   assert.notEqual(m[1], 'actions/v0.2.75', 'v0.2.75 predates ci-selfheal-catalog.json');
   execSync(`git cat-file -e ${m[1]}:tools/lib/transient-ci-rematch.mjs`, { cwd: root, stdio: 'pipe' });
   execSync(`git cat-file -e ${m[1]}:tools/lib/ci-selfheal-catalog.json`, { cwd: root, stdio: 'pipe' });
+});
+
+test('worker-ci ensure-release-pr pin resolves ensure workflow with compare retry', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
+  const m = wf.match(
+    /worker-ensure-release-pr\.yml@(actions\/v[\d.]+|[0-9a-f]{40})/,
+  );
+  assert.ok(m, 'expected ensure-release-pr pin');
+  const pin = m[1];
+  execSync(`git cat-file -e ${pin}:.github/workflows/worker-ensure-release-pr.yml`, {
+    cwd: root,
+    stdio: 'pipe',
+  });
+  const ensure = execSync(`git show ${pin}:.github/workflows/worker-ensure-release-pr.yml`, {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.match(ensure, /gh_api_jq|timeout 60 gh api/, 'ensure pin must include compare retry');
 });
 
 test('worker-ci rematch covers feature→destin as well as Release PR→master', () => {

@@ -154,6 +154,21 @@
       }
     },
     {
+      "id": "ci.infra.github.api_connection_timeout",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 2,
+      "label": "GitHub REST/API TCP 连接超时（compare/pr list 等）",
+      "match": {
+        "source": "log",
+        "op": "regex",
+        "value": "api\\.github\\.com[^\\n]*(?:connection timed out|i/o timeout)|Get \"https://api\\.github\\.com[^\"]*\":\\s*(?:read|dial) tcp[^\\n]*(?:connection timed out|i/o timeout)"
+      }
+    },
+    {
       "id": "ci.infra.runner.setup_job",
       "class": "infra",
       "tier": "A",

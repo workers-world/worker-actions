@@ -56,6 +56,14 @@ test('classify GraphQL platform Something went wrong → rematch candidate', () 
   assert.equal(r.veto, null);
 });
 
+test('classify GH API compare connection timed out (log) → rematch candidate', () => {
+  const text =
+    'Get "https://api.github.com/repos/workers-world/market-qa-agent/compare/master...dev_00_06_00": read tcp 172.30.0.2:47380->198.18.128.3:443: read: connection timed out\n';
+  const r = classifyFailureText(text);
+  assert.equal(r.rematchCandidate?.id, 'ci.infra.github.api_connection_timeout');
+  assert.equal(r.veto, null);
+});
+
 test('validateCatalog rejects bad id', () => {
   const bad = {
     version: 1,
