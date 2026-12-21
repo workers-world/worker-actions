@@ -284,6 +284,8 @@ flowchart LR
   installGh[ensure_gh] --> checkPr[validate_PR_mergeable] --> mergePr[gh_pr_merge]
 ```
 
+`gh pr merge` 若遇 GraphQL TLS handshake / 平台 `Something went wrong` / `api.github.com/graphql` 的 `connection timed out` 或 `i/o timeout`，先再读 PR `state`：已 `MERGED` 则当成功。读超时不得当作请求未发出而盲重试；仍 `OPEN` 时才有界重试 merge。`::error::gh pr merge 失败` 须带上 stderr，便于 rematch 分类。
+
 来源：[`worker-release-auto-merge.yml`](../.github/workflows/worker-release-auto-merge.yml)。
 
 #### `worker-notify-release-pr-blocked.yml`

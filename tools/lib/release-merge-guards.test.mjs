@@ -6,16 +6,19 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   DRAFT_MERGE_REFUSAL_MARKER,
+  GRAPHQL_CONNECTION_TIMEOUT_MARKER,
   GRAPHQL_PLATFORM_TRANSIENT_MARKER,
   GRAPHQL_TLS_HANDSHAKE_MARKER,
   MERGE_TLS_BACKOFF_SECONDS,
   MERGE_TLS_MAX_ATTEMPTS,
   evaluateMergeAttemptFailure,
   isDraftMergeRefusal,
+  isGithubGraphqlConnectionTimeoutError,
   isGithubGraphqlPlatformTransientError,
   isNeverSentGithubGraphqlError,
   isRetryableGithubGraphqlError,
   mergeTlsBackoffSecondsBeforeAttempt,
+  shouldReconcileMergeAfterFailure,
   shouldSkipMergeAsSuccess,
 } from './release-merge-guards.mjs';
 
@@ -97,6 +100,58 @@ test('isRetryableGithubGraphqlError covers TLS and platform transient', () => {
     true,
   );
   assert.equal(isRetryableGithubGraphqlError('Pull Request is still a draft'), false);
+  assert.equal(
+    isRetryableGithubGraphqlError(
+      'Post "https://api.github.com/graphql": read tcp 172.30.0.2:52738->198.18.128.2:443: read: connection timed out',
+    ),
+    false,
+  );
+});
+
+test('isGithubGraphqlConnectionTimeoutError matches graphql read timeout', () => {
+  const timeout =
+    'Post "https://api.github.com/graphql": read tcp 172.30.0.2:52738->198.18.128.2:443: read: connection timed out';
+  assert.equal(isGithubGraphqlConnectionTimeoutError(timeout), true);
+  assert.equal(
+    isGithubGraphqlConnectionTimeoutError(
+      'Post "https://api.github.com/graphql": read tcp i/o timeout',
+    ),
+    true,
+  );
+  assert.equal(isGithubGraphqlConnectionTimeoutError('TLS handshake timeout'), false);
+  assert.equal(
+    isGithubGraphqlConnectionTimeoutError(
+      'Get "https://api.github.com/repos/workers-world/market-qa-agent/compare/master...dev": read tcp: connection timed out',
+    ),
+    false,
+  );
+  assert.equal(isNeverSentGithubGraphqlError(timeout), false);
+});
+
+test('shouldReconcileMergeAfterFailure covers retryable GraphQL and read timeout', () => {
+  assert.equal(shouldReconcileMergeAfterFailure('TLS handshake timeout'), true);
+  assert.equal(
+    shouldReconcileMergeAfterFailure(
+      `GraphQL: ${GRAPHQL_PLATFORM_TRANSIENT_MARKER} on 2026-12-17T09:17:27Z`,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldReconcileMergeAfterFailure(
+      'Post "https://api.github.com/graphql": read tcp 172.30.0.2:52738->198.18.128.2:443: read: connection timed out',
+    ),
+    true,
+  );
+  assert.equal(shouldReconcileMergeAfterFailure('merge conflict'), false);
+  assert.equal(shouldReconcileMergeAfterFailure('Pull Request is still a draft'), false);
+});
+
+test('evaluateMergeAttemptFailure: GraphQL read timeout is not a blind retry', () => {
+  const err =
+    'Post "https://api.github.com/graphql": read tcp 172.30.0.2:52738->198.18.128.2:443: read: connection timed out';
+  const r = evaluateMergeAttemptFailure({ attempt: 1, errorText: err });
+  assert.equal(r.action, 'fail');
+  assert.equal(r.reason, 'non_retryable');
 });
 
 test('evaluateMergeAttemptFailure: draft never retries', () => {
@@ -158,8 +213,15 @@ test('worker-release-auto-merge.yml contracts: isDraft + TLS + platform + draft 
     new RegExp(GRAPHQL_PLATFORM_TRANSIENT_MARKER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
   );
   assert.match(source, /is_retryable_graphql/);
+  assert.match(source, /should_reconcile_merge/);
+  assert.match(source, /is_graphql_connection_timeout/);
+  assert.match(
+    source,
+    new RegExp(GRAPHQL_CONNECTION_TIMEOUT_MARKER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  );
   assert.match(source, /MAX_ATTEMPTS=3/);
   assert.match(source, /BACKOFFS=\(0 5 15\)/);
   assert.match(source, /::notice::.*is draft/);
   assert.match(source, /already MERGED after GraphQL flake/);
+  assert.match(source, /::error::gh pr merge 失败:/);
 });

@@ -21,12 +21,20 @@ export const GRAPHQL_TLS_HANDSHAKE_MARKER = 'TLS handshake timeout';
  */
 export const GRAPHQL_PLATFORM_TRANSIENT_MARKER = 'Something went wrong while executing your query';
 
+/**
+ * YAML / annotations 契约标记：GraphQL 读超时（mutation 可能已生效）。
+ * 例：`Post "https://api.github.com/graphql": read tcp …: read: connection timed out`
+ */
+export const GRAPHQL_CONNECTION_TIMEOUT_MARKER = 'connection timed out';
+
 const DRAFT_MERGE_REFUSAL_RE = /Pull Request is still a draft/i;
 const GRAPHQL_TLS_HANDSHAKE_RE = /TLS handshake timeout/i;
 /** 更窄：仅 api.github.com/graphql 的 Post TLS（与票面官方日志一致）。 */
 const GRAPHQL_TLS_POST_RE =
   /Post\s+"https:\/\/api\.github\.com\/graphql":\s*net\/http:\s*TLS handshake timeout/i;
 const GRAPHQL_PLATFORM_TRANSIENT_RE = /Something went wrong while executing your query/i;
+const GRAPHQL_API_RE = /api\.github\.com\/graphql/i;
+const GRAPHQL_CONNECTION_TIMEOUT_RE = /connection timed out|i\/o timeout/i;
 
 /**
  * @param {{ state?: string, isDraft?: boolean | string | null }} input
@@ -78,11 +86,27 @@ export function isGithubGraphqlPlatformTransientError(text) {
 }
 
 /**
+ * GitHub GraphQL 读超时 / TCP connection timed out。
+ * 请求可能已到达服务端；不得当作 never-sent 盲重试，merge 失败后须先 reconcile。
+ */
+export function isGithubGraphqlConnectionTimeoutError(text) {
+  const t = String(text ?? '');
+  return GRAPHQL_API_RE.test(t) && GRAPHQL_CONNECTION_TIMEOUT_RE.test(t);
+}
+
+/**
  * auto-merge 有界重试：never-sent TLS + GraphQL 平台瞬时错误。
- * 不含 connection reset / read timeout / merge conflict 等确定性失败。
+ * 不含 connection reset / read timeout / merge conflict 等；read timeout 走 reconcile，不进本重试集。
  */
 export function isRetryableGithubGraphqlError(text) {
   return isNeverSentGithubGraphqlError(text) || isGithubGraphqlPlatformTransientError(text);
+}
+
+/**
+ * merge 命令失败后须再读 PR state：TLS / 平台瞬时 / GraphQL 读超时后 mutation 可能已生效。
+ */
+export function shouldReconcileMergeAfterFailure(text) {
+  return isRetryableGithubGraphqlError(text) || isGithubGraphqlConnectionTimeoutError(text);
 }
 
 export function isGraphqlTlsHandshakeError(text) {

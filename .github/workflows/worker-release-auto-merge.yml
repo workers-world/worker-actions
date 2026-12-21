@@ -103,7 +103,7 @@ jobs:
 
           # WW-1080 / #352 / WW-1580：live isDraft skip + GraphQL 瞬时错误有界重试（与 tools/lib/release-merge-guards.mjs 对齐）
           # 契约标记：isDraft / Pull Request is still a draft / TLS handshake timeout /
-          #   Something went wrong while executing your query
+          #   Something went wrong while executing your query / connection timed out
           MAX_ATTEMPTS=3
           BACKOFFS=(0 5 15)
 
@@ -116,8 +116,27 @@ jobs:
           is_retryable_graphql() {
             is_tls_handshake "$1" || is_graphql_platform_transient "$1"
           }
+          is_graphql_connection_timeout() {
+            printf '%s' "$1" | grep -qi 'api\.github\.com/graphql' || return 1
+            printf '%s' "$1" | grep -qiE 'connection timed out|i/o timeout'
+          }
+          should_reconcile_merge() {
+            is_retryable_graphql "$1" || is_graphql_connection_timeout "$1"
+          }
           is_draft_refusal() {
             printf '%s' "$1" | grep -qi 'Pull Request is still a draft'
+          }
+          reconcile_merged_after_flake() {
+            # mutation 可能已生效；再读 state，已 MERGED 则当成功
+            set +e
+            recon="$(run_gh_tls_retry gh pr view "$PR_NUMBER" --repo "$REPO" --json state --jq .state)"
+            recon_ec=$?
+            set -e
+            if [ "$recon_ec" -eq 0 ] && [ "$recon" = "MERGED" ]; then
+              echo "PR #${PR_NUMBER} already MERGED after GraphQL flake；treat as success"
+              return 0
+            fi
+            return 1
           }
 
           # 对 gh 子命令做 GraphQL 瞬时重试（TLS never-sent + 平台 5xx 风格）；stdout 写入最后一个成功/失败输出。
@@ -216,17 +235,48 @@ jobs:
             echo "::notice::PR #${PR_NUMBER} Pull Request is still a draft（mergePullRequest）；skip merge（策略 hold）"
             exit 0
           fi
-          if is_retryable_graphql "$merge_out"; then
-            # reconcile：TLS never-sent 或平台瞬时后，mutation 可能已生效；再读 state，已 MERGED 则当成功
-            set +e
-            recon="$(run_gh_tls_retry gh pr view "$PR_NUMBER" --repo "$REPO" --json state --jq .state)"
-            recon_ec=$?
-            set -e
-            if [ "$recon_ec" -eq 0 ] && [ "$recon" = "MERGED" ]; then
-              echo "PR #${PR_NUMBER} already MERGED after GraphQL flake；treat as success"
+          if should_reconcile_merge "$merge_out"; then
+            if reconcile_merged_after_flake; then
               exit 0
             fi
           fi
-          echo "::error::gh pr merge 失败"
+          # GraphQL 读超时：先 reconcile，仍 OPEN 才有界重试 merge（禁止把 timeout 当 never-sent 盲重试）
+          if is_graphql_connection_timeout "$merge_out"; then
+            timeout_attempt=2
+            while [ "$timeout_attempt" -le "$MAX_ATTEMPTS" ]; do
+              delay="${BACKOFFS[$((timeout_attempt - 1))]:-0}"
+              if [ "$delay" -gt 0 ]; then
+                echo "GraphQL connection timeout 重试：第 ${timeout_attempt}/${MAX_ATTEMPTS} 次前等待 ${delay}s…" >&2
+                sleep "$delay"
+              fi
+              if reconcile_merged_after_flake; then
+                exit 0
+              fi
+              echo "::warning::gh GraphQL connection timeout（attempt ${timeout_attempt}/${MAX_ATTEMPTS}）" >&2
+              set +e
+              merge_out="$(run_gh_tls_retry gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch=false)"
+              merge_ec=$?
+              set -e
+              if [ "$merge_ec" -eq 0 ]; then
+                echo "Merged release PR #${PR_NUMBER} (${HEAD_REF} → ${MASTER_BRANCH})"
+                exit 0
+              fi
+              if [ "$merge_ec" -eq 2 ] || is_draft_refusal "$merge_out"; then
+                echo "::notice::PR #${PR_NUMBER} Pull Request is still a draft（mergePullRequest）；skip merge（策略 hold）"
+                exit 0
+              fi
+              if should_reconcile_merge "$merge_out"; then
+                if reconcile_merged_after_flake; then
+                  exit 0
+                fi
+              fi
+              if ! is_graphql_connection_timeout "$merge_out" && ! is_retryable_graphql "$merge_out"; then
+                break
+              fi
+              timeout_attempt=$((timeout_attempt + 1))
+            done
+          fi
+          merge_err_line="$(printf '%s' "$merge_out" | tr '\n' ' ' | cut -c1-400)"
+          echo "::error::gh pr merge 失败: ${merge_err_line}"
           printf '%s\n' "$merge_out"
           exit 1

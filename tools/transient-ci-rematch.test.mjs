@@ -82,6 +82,16 @@ test('GraphQL platform Something went wrong is rematchable (release-auto-merge)'
   assert.equal(d.reason, 'ci.infra.github.graphql_platform_transient');
 });
 
+test('release-auto-merge GraphQL connection timed out in failed job logs is rematchable', () => {
+  const d = evaluateTransientRematch({
+    annotations:
+      '[release-pr / release-auto-merge / merge] ERROR\ngh pr merge 失败\n--- failed job logs ---\nPost "https://api.github.com/graphql": read tcp 172.30.0.2:52738->198.18.128.2:443: read: connection timed out\n',
+    runAttempt: 1,
+  });
+  assert.equal(d.rematch, true);
+  assert.equal(d.reason, 'ci.infra.github.api_connection_timeout');
+});
+
 test('GH API connection timed out in failed job logs is rematchable', () => {
   const d = evaluateTransientRematch({
     annotations:

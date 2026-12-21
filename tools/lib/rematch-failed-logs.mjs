@@ -35,13 +35,26 @@ export function readFailedJobLogs(runId, { maxChars = 120_000 } = {}) {
 }
 
 /**
+ * 去掉 GHA 步骤脚本回显（`##[group]Run` … `##[endgroup]`）。
+ * 回显里含 catalog 契约字符串（如 Something went wrong），会把真实超时误判成平台瞬时。
+ * 兼容 `gh run view --log-failed` 的 job/step/timestamp 前缀。
+ * @param {string} logs
+ */
+export function stripGhaScriptEcho(logs) {
+  return String(logs ?? '').replace(
+    /^[^\n]*##\[group\]Run[\s\S]*?^[^\n]*##\[endgroup\][^\n]*\n?/gm,
+    '',
+  );
+}
+
+/**
  * annotation 未分类时拼上失败日志，再交给 classify（catalog source=log 可命中）。
  * @param {string} annotations
  * @param {string} logs
  */
 export function mergeAnnotationsWithFailedLogs(annotations, logs) {
   const ann = String(annotations ?? '');
-  const body = String(logs ?? '').trim();
+  const body = stripGhaScriptEcho(logs).trim();
   if (!body) return ann;
   return `${ann}\n--- failed job logs ---\n${body}\n`;
 }
