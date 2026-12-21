@@ -316,42 +316,60 @@ test('ensure-release-pr times out hung gh pr create and recovers if PR exists', 
   assert.match(wf, /treating as success/);
 });
 
-test('ci-transient-rematch checks out trusted github.sha tools tree, not actions tag', () => {
+test('ci-transient-rematch dogfood is a thin workflow_run caller', () => {
   const wf = fs.readFileSync(
     path.join(root, '.github/workflows/ci-transient-rematch.yml'),
     'utf8',
   );
-  assert.match(wf, /ref:\s*\$\{\{\s*github\.sha\s*\}\}/);
-  assert.doesNotMatch(wf, /ref:\s*actions\/v0\.2\.71/);
-  assert.doesNotMatch(wf, /ref:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha/);
-});
-
-test('ci-transient-rematch revalidates head sha before rerun', () => {
-  const wf = fs.readFileSync(
-    path.join(root, '.github/workflows/ci-transient-rematch.yml'),
-    'utf8',
-  );
-  assert.match(wf, /currentHeadSha|CURRENT_HEAD_SHA|sha_superseded/);
-  assert.match(wf, /encodeURIComponent\(runBranch\)/);
-  assert.doesNotMatch(wf, /'--jq',\s*'\.head_sha'/);
-});
-
-test('ci-transient-rematch has post-backoff second sha gate（与 worker 版对齐）', () => {
-  const wf = fs.readFileSync(
-    path.join(root, '.github/workflows/ci-transient-rematch.yml'),
-    'utf8',
-  );
-  assert.match(wf, /revalidate after backoff/);
-});
-
-test('ci-transient-rematch watches pin-align schedule and passes scheduled mode', () => {
-  const wf = fs.readFileSync(
-    path.join(root, '.github/workflows/ci-transient-rematch.yml'),
-    'utf8',
-  );
+  assert.match(wf, /uses:\s*\$\/\.github\/workflows\/worker-ci-workflow-run-rematch\.yml/);
+  assert.match(wf, /actions_bundle_ref:\s*\$\{\{\s*github\.sha\s*\}\}/);
   assert.match(wf, /Dev-track actions pin align/);
-  assert.match(wf, /mode:\s*rematchMode|mode: rematchMode/);
-  assert.match(wf, /WORKFLOW_EVENT/);
+  assert.match(wf, /WORKFLOW_EVENT|workflow_event:/);
+  assert.doesNotMatch(wf, /Checkout worker-actions tools/);
+  assert.doesNotMatch(wf, /evaluateTransientRematch/);
+  assert.doesNotMatch(wf, /github\.event\.workflow_run\.head_sha.*actions\/checkout/);
+  const lines = wf.split('\n').filter((l) => l.trim() !== '');
+  assert.ok(lines.length <= 50, `dogfood caller should stay thin, got ${lines.length} non-empty lines`);
+});
+
+test('worker-ci-workflow-run-rematch checks out tools to .ww-gha and targets caller repo', () => {
+  const wf = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-ci-workflow-run-rematch.yml'),
+    'utf8',
+  );
+  assert.match(wf, /workflow_call:/);
+  assert.match(wf, /path:\s*\.ww-gha/);
+  assert.match(wf, /GH_REPO:\s*\$\{\{\s*github\.repository\s*\}\}/);
+  assert.match(wf, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+  assert.match(wf, /job\.workflow_sha/);
+  assert.match(wf, /node tools\/run-workflow-run-rematch\.mjs/);
+  assert.doesNotMatch(wf, /ref:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha/);
+  assert.doesNotMatch(wf, /workflow_run:/);
+});
+
+test('consumer ci-transient-rematch template is a thin reusable caller', () => {
+  const wf = fs.readFileSync(
+    path.join(root, 'templates/ci-transient-rematch.yml'),
+    'utf8',
+  );
+  assert.match(
+    wf,
+    /uses:\s*workers-world\/worker-actions\/\.github\/workflows\/worker-ci-workflow-run-rematch\.yml@actions\/v/,
+  );
+  assert.match(wf, /workflow_run:/);
+  assert.doesNotMatch(wf, /Checkout worker-actions tools/);
+  assert.doesNotMatch(wf, /evaluateTransientRematch/);
+});
+
+test('workflow_run rematch script revalidates head sha, scheduled mode, --repo rerun', () => {
+  const src = fs.readFileSync(path.join(root, 'tools/run-workflow-run-rematch.mjs'), 'utf8');
+  assert.match(src, /currentHeadSha|fetchBranchTip/);
+  assert.match(src, /encodeURIComponent\(runBranch\)/);
+  assert.match(src, /revalidate after backoff/);
+  assert.match(src, /mode:\s*rematchMode/);
+  assert.match(src, /'--repo',\s*repo/);
+  assert.match(src, /collectAnnotationsWithCheckRunFallback/);
+  assert.doesNotMatch(src, /'--jq',\s*'\.head_sha'/);
 });
 
 test('worker-ci-transient-rematch soft-defers already-running rerun', () => {

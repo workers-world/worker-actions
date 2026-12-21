@@ -1,0 +1,117 @@
+name: Worker CI workflow_run rematch
+
+# CI completed 之后的 workflow_run rematch（可复用）。消费仓只留薄 caller：
+# on.workflow_run → jobs.uses 本文件。GitHub 不允许本文件自己挂 workflow_run
+# 给其它仓触发；真正自愈必须等失败 run 结束（in-run rematch 会 already running）。
+# SECURITY: 不 checkout 失败 run 的 head_sha；tools 用 actions_bundle_ref 或
+# job.workflow_sha；persist-credentials false；gh 一律 --repo 调用方仓。
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        description: 失败 CI 的 workflow run id（纯数字）
+        type: string
+        required: true
+      run_attempt:
+        description: 该 run 的 attempt
+        type: string
+        required: true
+      head_sha:
+        description: 失败 run 的 head SHA（40 位 hex）
+        type: string
+        required: true
+      workflow_name:
+        description: 触发方 workflow 显示名
+        type: string
+        required: false
+        default: CI
+      workflow_event:
+        description: 失败 run 的触发事件（schedule 时走 scheduled rematch cap）
+        type: string
+        required: false
+        default: ''
+      actions_bundle_ref:
+        description: checkout worker-actions tools 的 git ref；空则用本 reusable 的 job.workflow_sha
+        type: string
+        required: false
+        default: ''
+    secrets:
+      GHA_TOKEN:
+        description: 跨仓 checkout worker-actions（未传则用 GITHUB_TOKEN）
+        required: false
+
+permissions: {}
+
+jobs:
+  gate:
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      run_id: ${{ steps.meta.outputs.run_id }}
+      run_attempt: ${{ steps.meta.outputs.run_attempt }}
+      head_sha: ${{ steps.meta.outputs.head_sha }}
+    steps:
+      - name: Validate workflow_run payload (numeric ids / full sha)
+        id: meta
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ inputs.run_attempt }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "invalid run id"
+            exit 1
+          fi
+          if ! [[ "$RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo "invalid run attempt"
+            exit 1
+          fi
+          if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "invalid head sha"
+            exit 1
+          fi
+          {
+            echo "run_id=$RUN_ID"
+            echo "run_attempt=$RUN_ATTEMPT"
+            echo "head_sha=$HEAD_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+  rematch:
+    needs: gate
+    if: needs.gate.result == 'success'
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      # path: .ww-gha — 勿把 worker-actions 检到 workspace 根，否则 git remote
+      # 变成 workers-world/worker-actions，gh run view / rerun 会 404。
+      - name: Checkout worker-actions tools
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.80
+        with:
+          repository: workers-world/worker-actions
+          ref: ${{ inputs.actions_bundle_ref != '' && inputs.actions_bundle_ref || job.workflow_sha }}
+          token: ${{ secrets.GHA_TOKEN || github.token }}
+          path: .ww-gha
+          fetch-depth: 1
+          persist-credentials: "false"
+
+      - name: Rematch transient failure on caller repo
+        working-directory: .ww-gha
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ needs.gate.outputs.run_id }}
+          RUN_ATTEMPT: ${{ needs.gate.outputs.run_attempt }}
+          HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+          WORKFLOW_NAME: ${{ inputs.workflow_name }}
+          WORKFLOW_EVENT: ${{ inputs.workflow_event }}
+        run: |
+          set -euo pipefail
+          node tools/run-workflow-run-rematch.mjs

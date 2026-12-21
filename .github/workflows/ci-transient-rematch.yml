@@ -1,8 +1,8 @@
 name: CI transient rematch (worker-actions)
 
 # SECURITY (workflow_run): 同源非 fork 的失败 run 才进入；不 checkout 触发 run 的 head_sha
-# （防 PR workflow_run 提权/投毒）；工具 tree 用 github.sha（默认分支上本 workflow 的信任提交）；
-# persist-credentials false；job 权限 actions:write + checks:read only。
+# （防 PR workflow_run 提权/投毒）。逻辑在可复用 workflow；tools 用 github.sha
+# （默认分支上本 workflow 的信任提交，非 PR head、非未发布 tag）。
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] — hardened same-repo gate below + pinned tools ref + no PR head checkout; see zizmor.yml dangerous-triggers ignore
     workflows:
@@ -18,8 +18,12 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ci-transient-rematch-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 jobs:
-  gate:
+  rematch:
     if: >-
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.repository.id == github.repository_id &&
@@ -27,227 +31,17 @@ jobs:
       github.event.workflow_run.head_repository.id == github.repository_id &&
       github.event.workflow_run.head_repository.fork == false &&
       contains(fromJSON('["CI","Worker verify dogfood","Dev-track actions pin align"]'), github.event.workflow_run.name)
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    outputs:
-      run_id: ${{ steps.meta.outputs.run_id }}
-      run_attempt: ${{ steps.meta.outputs.run_attempt }}
-      head_sha: ${{ steps.meta.outputs.head_sha }}
-    steps:
-      - name: Validate workflow_run payload (no fork / same repo)
-        id: meta
-        env:
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "invalid run id"
-            exit 1
-          fi
-          if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "invalid head sha"
-            exit 1
-          fi
-          {
-            echo "run_id=$RUN_ID"
-            echo "run_attempt=$RUN_ATTEMPT"
-            echo "head_sha=$HEAD_SHA"
-          } >> "$GITHUB_OUTPUT"
-
-  rematch:
-    needs: gate
-    if: needs.gate.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
       actions: write
       checks: read
-    steps:
-      # composite @actions/v0.2.80；内容 ref 用本 workflow 所在默认分支信任树（非 PR head_sha、非未发布 tag）
-      - name: Checkout worker-actions tools (trusted default-branch SHA)
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.80
-        with:
-          repository: workers-world/worker-actions
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-          persist-credentials: "false"
-
-      - name: Confirm failed run still belongs to this repository
-        id: runmeta
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ needs.gate.outputs.run_id }}
-        run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
-            --jq '{repo: .repository.full_name, conclusion: .conclusion, head_fork: .head_repository.fork, head_repo: .head_repository.full_name, head_branch: (.head_branch // "")}' \
-            > /tmp/run-meta.json
-          jq -e '.repo == $repo and .head_fork == false and .head_repo == $repo and .conclusion == "failure"' \
-            --arg repo "${GITHUB_REPOSITORY}" /tmp/run-meta.json >/dev/null
-          echo "head_branch=$(jq -r '.head_branch' /tmp/run-meta.json)" >> "$GITHUB_OUTPUT"
-
-      - name: Collect annotations for failed run
-        id: ann
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ needs.gate.outputs.run_id }}
-        run: |
-          set -euo pipefail
-          node tools/gh-run-annotations.mjs > /tmp/ann.txt
-          {
-            echo "text<<ANN_EOF"
-            cat /tmp/ann.txt
-            echo "ANN_EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Maybe rerun failed workflow run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ANNOTATIONS: ${{ steps.ann.outputs.text }}
-          HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
-          RUN_BRANCH: ${{ steps.runmeta.outputs.head_branch }}
-          RUN_ID: ${{ needs.gate.outputs.run_id }}
-          RUN_ATTEMPT: ${{ needs.gate.outputs.run_attempt }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
-          WORKFLOW_EVENT: ${{ github.event.workflow_run.event }}
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'EOF'
-          import fs from 'node:fs';
-          import { execFileSync } from 'node:child_process';
-          import {
-            evaluateTransientRematch,
-            MAX_REMATCH_ATTEMPTS,
-            rematchSleepMsBeforeRerun,
-          } from './tools/lib/transient-ci-rematch.mjs';
-          import {
-            mergeAnnotationsWithFailedLogs,
-            readFailedJobLogs,
-          } from './tools/lib/rematch-failed-logs.mjs';
-
-          let annotations = process.env.ANNOTATIONS ?? '';
-          const runAttempt = Number(process.env.RUN_ATTEMPT || '1');
-          let msSincePrevious = null;
-          if (runAttempt > 1) {
-            try {
-              const json = execFileSync(
-                'gh',
-                ['api', `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RUN_ID}`, '--jq', '.updated_at'],
-                { encoding: 'utf8' },
-              ).trim();
-              msSincePrevious = Date.now() - Date.parse(json);
-            } catch {
-              msSincePrevious = null;
-            }
-          }
-
-          // 写前 SHA 闸：run.head_sha 是触发时固化值（恒等于 HEAD_SHA），不能自证「tip 未前进」；
-          // 真实可比的是失败 run 所在分支（PR head 分支或 push 分支）的当前 tip。
-          // tip 拉取失败（含分支已删 / API 故障）按 fail-open 处理：不拦 rerun，summary 记 current: (unset)。
-          let CURRENT_HEAD_SHA = '';
-          const runBranch = String(process.env.RUN_BRANCH || '').trim();
-          if (runBranch) {
-            try {
-              CURRENT_HEAD_SHA = execFileSync(
-                'gh',
-                [
-                  'api',
-                  `repos/${process.env.GITHUB_REPOSITORY}/branches/${encodeURIComponent(runBranch)}`,
-                  '--jq',
-                  '.commit.sha',
-                ],
-                { encoding: 'utf8' },
-              ).trim();
-            } catch {
-              CURRENT_HEAD_SHA = '';
-            }
-          }
-
-          const eventName = process.env.WORKFLOW_EVENT || '';
-          const rematchMode = eventName === 'schedule' ? 'scheduled' : 'pr';
-          let decision = evaluateTransientRematch({
-            annotations,
-            runAttempt,
-            msSincePreviousAttempt: msSincePrevious,
-            failedHeadSha: process.env.HEAD_SHA,
-            currentHeadSha: CURRENT_HEAD_SHA || null,
-            mode: rematchMode,
-          });
-          let usedFailedLogs = false;
-          if (!decision.rematch && decision.reason === 'ci.unknown.unclassified.none') {
-            const logs = readFailedJobLogs(process.env.RUN_ID);
-            if (logs) {
-              annotations = mergeAnnotationsWithFailedLogs(annotations, logs);
-              usedFailedLogs = true;
-              decision = evaluateTransientRematch({
-                annotations,
-                runAttempt,
-                msSincePreviousAttempt: msSincePrevious,
-                failedHeadSha: process.env.HEAD_SHA,
-                currentHeadSha: CURRENT_HEAD_SHA || null,
-                mode: rematchMode,
-              });
-            }
-          }
-
-          const wfName = process.env.WORKFLOW_NAME ?? '';
-          const summary = [
-            '## ci-transient-rematch',
-            '',
-            `workflow: \`${wfName}\` event=\`${eventName || '?'}\` mode=\`${rematchMode}\` attempt ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS}`,
-            `signature: \`${decision.signatureId ?? ''}\` veto: \`${decision.vetoId ?? ''}\` failed_logs=${usedFailedLogs}`,
-            `head_sha: \`${process.env.HEAD_SHA}\` current: \`${CURRENT_HEAD_SHA || '(unset)'}\``,
-            `decision: **${decision.reason}** (rematch=${decision.rematch})`,
-          ].join('\n');
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
-
-          if (!decision.rematch) {
-            console.log(`Skip rerun: ${decision.reason}`);
-            process.exit(0);
-          }
-
-          const sleepMs = rematchSleepMsBeforeRerun(runAttempt);
-          if (sleepMs > 0) {
-            await new Promise((r) => setTimeout(r, sleepMs));
-          }
-
-          // 二次 SHA 闸（sleep 后 tip 可能又变）：重新拉分支 tip，勿用固化的 run.head_sha 自证
-          if (CURRENT_HEAD_SHA && runBranch) {
-            let tip = CURRENT_HEAD_SHA;
-            try {
-              tip = execFileSync(
-                'gh',
-                [
-                  'api',
-                  `repos/${process.env.GITHUB_REPOSITORY}/branches/${encodeURIComponent(runBranch)}`,
-                  '--jq',
-                  '.commit.sha',
-                ],
-                { encoding: 'utf8' },
-              ).trim();
-            } catch { /* 拉取失败沿用 sleep 前 tip */ }
-            const again = evaluateTransientRematch({
-              annotations,
-              runAttempt,
-              failedHeadSha: process.env.HEAD_SHA,
-              currentHeadSha: tip,
-              mode: rematchMode,
-            });
-            if (!again.rematch) {
-              console.log(`Skip rerun after backoff: ${again.reason}`);
-              fs.appendFileSync(
-                process.env.GITHUB_STEP_SUMMARY,
-                `\nrevalidate after backoff: **${again.reason}**\n`,
-              );
-              process.exit(0);
-            }
-          }
-
-          execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
-          console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
-          EOF
+      contents: read
+    uses: $/.github/workflows/worker-ci-workflow-run-rematch.yml
+    with:
+      run_id: ${{ github.event.workflow_run.id }}
+      run_attempt: ${{ github.event.workflow_run.run_attempt }}
+      head_sha: ${{ github.event.workflow_run.head_sha }}
+      workflow_name: ${{ github.event.workflow_run.name }}
+      workflow_event: ${{ github.event.workflow_run.event }}
+      actions_bundle_ref: ${{ github.sha }}
+    secrets:
+      GHA_TOKEN: ${{ secrets.GHA_TOKEN }}

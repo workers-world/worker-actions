@@ -37,7 +37,7 @@
 
 ## 2. 全局调用关系
 
-跨 workflow 的 `uses:` / `workflow_run` 边（不含业务仓薄 caller）。
+跨 workflow 的 `uses:` / `workflow_run` 边。业务仓 `ci-transient-rematch.yml` 只做薄 caller，逻辑在 `worker-ci-workflow-run-rematch.yml`。
 
 ```mermaid
 flowchart TB
@@ -57,8 +57,12 @@ flowchart TB
   WCI --> AIR[ai-pr-review]
   WCI --> RAM[worker-release-auto-merge]
   WCI --> NTF[worker-notify-release-pr-blocked]
+  WCI --> INRUN[worker-ci-transient-rematch]
 
   CI --> WL
+
+  THIN[消费仓 ci-transient-rematch.yml] -->|workflow_run CI completed| WRR[worker-ci-workflow-run-rematch]
+  DOG[本仓 ci-transient-rematch.yml] -->|workflow_run| WRR
 
   WV --> SPL[worker-sync-packages-lock]
   WV --> PROM[worker-promote]
@@ -443,6 +447,9 @@ flowchart TB
 | `worker-release-auto-merge.yml` | `workflow_call` | Leaf | worker-ci / ci | — |
 | `worker-notify-release-pr-blocked.yml` | `workflow_call` | Leaf | worker-ci / ci | action-notify-email |
 | `worker-sync-default-dev-branch.yml` | `workflow_call` | Leaf | 业务仓独立 workflow | — |
+| `worker-ci-transient-rematch.yml` | `workflow_call` | Leaf | worker-ci 门禁 failure 后 | 同 run 内 rematch；already running 则软退出 |
+| `worker-ci-workflow-run-rematch.yml` | `workflow_call` | Leaf | 业务仓 / 本仓 `ci-transient-rematch.yml`（`workflow_run`） | CI completed 后 rerun；`.ww-gha` + `--repo` 调用方仓 |
+| `ci-transient-rematch.yml` | `workflow_run` | 本仓 / 业务仓薄 caller | CI 等 completed | `worker-ci-workflow-run-rematch.yml` |
 | `planning-release.yml` | `workflow_call` | Leaf | 业务仓 `planning-release`（dispatch） | prepare → publish（Wrangler versions）；见 [planning-release.md](./planning-release.md) |
 | `worker-promote.yml` | `workflow_call` | Leaf / legacy | worker-verify, promote-gated | — |
 | `worker-promote-gated.yml` | `workflow_call` | Leaf / legacy | 遗留 caller | worker-promote |

@@ -69,8 +69,8 @@ const CRITICAL_RUNS_ON_JOBS = [
     ],
   },
   {
-    file: 'worker-ci-transient-rematch.yml',
-    patterns: ['rematch:'],
+    file: 'worker-ci-workflow-run-rematch.yml',
+    patterns: ['gate:', 'rematch:'],
   },
   {
     file: 'worker-ensure-release-pr.yml',
