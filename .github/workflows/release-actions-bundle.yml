@@ -109,6 +109,7 @@ jobs:
           # checkout 的 App/PAT 会写 includeIf.gitdir → Phase B 须先清本地 cred 再 set-url。
           RELEASE_GH_TOKEN: ${{ steps.bot-token.outputs.token || secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           WORKFLOW_PUSH_GH_TOKEN: ${{ steps.bot-token.outputs.token }}
+          # gh repo view 只读可用 GITHUB_TOKEN；开/查回填 PR 须改用 App token（见 Phase B）。
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
@@ -314,6 +315,11 @@ jobs:
           fi
 
           if [ "$(git rev-list --count "origin/${DESTIN_BRANCH}"..HEAD 2>/dev/null || echo 0)" -gt 0 ]; then
+            # 开/查回填 PR 必须用 App token（与 align-dev-pins.sh 相同）。
+            # 步骤级 GH_TOKEN 仍是 GITHUB_TOKEN：作者会变成 github-actions[bot]，
+            # 公开仓 pull_request CI 进入 approval 等待；PR 合入后 run 以
+            # 「required approval but was not approved before it expired」失败且 0 jobs。
+            export GH_TOKEN="${WORKFLOW_PUSH_GH_TOKEN}"
             existing="$(gh pr list --repo "$REPO" --head "$BRANCH" --base "$DESTIN_BRANCH" --state open --json number --jq '.[0].number // empty')"
             if [ -n "$existing" ]; then
               echo "Backfill PR already open: #${existing} (→ ${DESTIN_BRANCH})"
@@ -330,7 +336,7 @@ jobs:
           - tag_created_this_run: ${TAG_CREATED}
           - Base branch: \`${DESTIN_BRANCH}\`（destin；**不会**直推 master）
 
-          两阶段发版：tag 在 **已对齐全部 nested pin**（含 \`.github/workflows/**\`）的 commit 上打出（须 release-bot App \`workflows:write\`）；本 PR 将 \`manifest/actions-bundle.yaml\` 与 nested pin 回填 **destin**，再经正常 destin→master Release 单向合入 master。回填分支由 App token push（**非** \`GITHUB_TOKEN\`）。**PR 标题**与 commit subject 含 \`[skip actions-release]\`（squash subject **或** merge commit 的 PR 标题行），不会再打 tag。
+          两阶段发版：tag 在 **已对齐全部 nested pin**（含 \`.github/workflows/**\`）的 commit 上打出（须 release-bot App \`workflows:write\`）；本 PR 将 \`manifest/actions-bundle.yaml\` 与 nested pin 回填 **destin**，再经正常 destin→master Release 单向合入 master。回填分支 push 与开 PR 均走 App token（**非** \`GITHUB_TOKEN\`），以便 \`ci.yml\` 直接跑 workflow-lint。**PR 标题**与 commit subject 含 \`[skip actions-release]\`（squash subject **或** merge commit 的 PR 标题行），不会再打 tag。
           EOF
           )"
               echo "Opened backfill PR for ${TAG} → ${DESTIN_BRANCH}"
