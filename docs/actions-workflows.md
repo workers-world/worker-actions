@@ -37,7 +37,7 @@
 
 ## 2. 全局调用关系
 
-跨 workflow 的 `uses:` / `workflow_run` 边（不含业务仓薄 caller）。
+跨 workflow 的 `uses:` / `workflow_run` 边。业务仓 `ci-transient-rematch.yml` 只做薄 caller，逻辑在 `worker-ci-workflow-run-rematch.yml`。
 
 ```mermaid
 flowchart TB
@@ -57,8 +57,12 @@ flowchart TB
   WCI --> AIR[ai-pr-review]
   WCI --> RAM[worker-release-auto-merge]
   WCI --> NTF[worker-notify-release-pr-blocked]
+  WCI --> INRUN[worker-ci-transient-rematch]
 
   CI --> WL
+
+  THIN[消费仓 ci-transient-rematch.yml] -->|workflow_run CI completed| WRR[worker-ci-workflow-run-rematch]
+  DOG[本仓 ci-transient-rematch.yml] -->|workflow_run| WRR
 
   WV --> SPL[worker-sync-packages-lock]
   WV --> PROM[worker-promote]
@@ -225,6 +229,8 @@ flowchart LR
 ```
 
 zizmor：从 `zizmor_baseline_repository`（默认 `workers-world/worker-actions`）与 `zizmor_baseline_ref`（嵌套 reusable 时须与 `@actions/vX.Y.Z` pin 一致；直接 `uses` 本 workflow 且 `github.workflow_ref` 指向 `worker-workflow-lint.yml@…` 时可从 workflow_ref 解析）拉取 `zizmor.yml` 基线（`actions/*` 与 `workers-world/*` 为 **ref-pin**，其余 hash-pin），与 caller 仓库根目录或 `.github/` 下的 `zizmor.yml` **合并** 后以 `--config` 运行。嵌套门面（如 `worker-ci`）时 `github.workflow_ref` 为 caller 的 `ci.yml`，不得用作基线 ref。多数 consumer 无本地配置时仍获得基线；若有（例如仅 `secrets-inherit` ignore），合并后保留 caller 规则且基线 unpinned-uses 策略仍生效。zizmor 在 `--config` 模式下不会二次加载本地文件，故必须显式合并。
+
+actionlint 仍 pin `1.7.12`：`$/` 同仓引用与 GitHub.com 已文档化的 `job.workflow_sha` / `job.workflow_ref` / `job.workflow_repository` / `job.workflow_file_path` 会误报，`workflow-lint` 用 `-ignore` 放行；未知 `job.*` 仍阻断。
 
 来源：[`worker-workflow-lint.yml`](../.github/workflows/worker-workflow-lint.yml)。
 
@@ -443,6 +449,9 @@ flowchart TB
 | `worker-release-auto-merge.yml` | `workflow_call` | Leaf | worker-ci / ci | — |
 | `worker-notify-release-pr-blocked.yml` | `workflow_call` | Leaf | worker-ci / ci | action-notify-email |
 | `worker-sync-default-dev-branch.yml` | `workflow_call` | Leaf | 业务仓独立 workflow | — |
+| `worker-ci-transient-rematch.yml` | `workflow_call` | Leaf | worker-ci 门禁 failure 后 | 同 run 内 rematch；already running 则软退出 |
+| `worker-ci-workflow-run-rematch.yml` | `workflow_call` | Leaf | 业务仓 / 本仓 `ci-transient-rematch.yml`（`workflow_run`） | CI completed 后 rerun；`.ww-gha` + `--repo` 调用方仓 |
+| `ci-transient-rematch.yml` | `workflow_run` | 本仓 / 业务仓薄 caller | CI 等 completed | `worker-ci-workflow-run-rematch.yml` |
 | `planning-release.yml` | `workflow_call` | Leaf | 业务仓 `planning-release`（dispatch） | prepare → publish（Wrangler versions）；见 [planning-release.md](./planning-release.md) |
 | `worker-promote.yml` | `workflow_call` | Leaf / legacy | worker-verify, promote-gated | — |
 | `worker-promote-gated.yml` | `workflow_call` | Leaf / legacy | 遗留 caller | worker-promote |

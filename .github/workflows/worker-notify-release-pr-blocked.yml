@@ -5,7 +5,7 @@ name: Worker notify Release PR blocked
 #
 # Caller（pull_request → master，needs 含 release-auto-merge）：
 #   if: always() && needs.release-auto-merge.result != 'success' && …
-#   uses: workers-world/worker-actions/.github/workflows/worker-notify-release-pr-blocked.yml@actions/v0.2.79
+#   uses: workers-world/worker-actions/.github/workflows/worker-notify-release-pr-blocked.yml@actions/v0.2.80
 #   secrets: inherit
 # caller 须授予 annotations 拉取权限（发信仍走 NOTIFY_*；GHA nested 权限不能超过 caller）：
 #   permissions: { actions: read, checks: read, pull-requests: read }
@@ -103,7 +103,7 @@ jobs:
           token: ${{ (secrets.GHA_TOKEN != '' && secrets.GHA_TOKEN) || github.token }}
           persist-credentials: false
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
 
@@ -480,7 +480,7 @@ jobs:
           token: ${{ (secrets.GHA_TOKEN != '' && secrets.GHA_TOKEN) || github.token }}
           persist-credentials: false
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ inputs.node_version }}
 

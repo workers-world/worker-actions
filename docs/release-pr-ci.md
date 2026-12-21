@@ -49,6 +49,7 @@ merge **有冲突** 时：
 | [ai-pr-review.yml](../.github/workflows/ai-pr-review.yml) | 自建 AI PR review；`skip_ai_review: true` 时门面 **不调用**；**非 merge 门禁** |
 | [worker-notify-release-pr-blocked.yml](../.github/workflows/worker-notify-release-pr-blocked.yml) | 未能 auto-merge 时邮件通知（仅非 draft） |
 | [worker-sync-default-dev-branch.yml](../.github/workflows/worker-sync-default-dev-branch.yml) | push 最高 `dev_*` 时将 GitHub 默认分支设为该 dev |
+| [worker-ci-workflow-run-rematch.yml](../.github/workflows/worker-ci-workflow-run-rematch.yml) | `workflow_call`：CI completed 后评估瞬时失败并 `gh run rerun --failed`；业务仓复制 [templates/ci-transient-rematch.yml](../templates/ci-transient-rematch.yml) |
 
 legacy：[worker-promote.yml](../.github/workflows/worker-promote.yml) / [worker-promote-gated.yml](../.github/workflows/worker-promote-gated.yml) — **已改为开 Release PR + `gh pr merge`**（禁止直推 master）；日常业务仓仍应走 `worker-ci`，勿再单独挂 promote。
 
@@ -120,7 +121,8 @@ Org 须已配置：
 2. 单一 job `release-pr`：permissions 取并集，`secrets: inherit`
 3. `with` 只传仓间差异；默认 `promote: false`、`create_draft_release_pr: false`、`verify_on_push: false`、`skip_workflow_lint: true`、`skip_ai_review: true`；**Round 7 模板默认 `correctness_on_builds: true`**（须配 Cloudflare Builds preview，见 [workers-builds-correctness-gate.md](./workers-builds-correctness-gate.md)）
 4. 另复制 [templates/sync-default-branch.yml](../templates/sync-default-branch.yml) 为独立 workflow
-5. 门禁全绿后 auto-merge → Builds；需 draft 闸门时传 `create_draft_release_pr: true` 或手动 Convert to draft
+5. 另复制 [templates/ci-transient-rematch.yml](../templates/ci-transient-rematch.yml) 为独立 `workflow_run` 薄 caller（CI completed 后瞬时失败自愈；逻辑在 `worker-ci-workflow-run-rematch.yml`，勿再复制 200+ 行 rematch job）
+6. 门禁全绿后 auto-merge → Builds；需 draft 闸门时传 `create_draft_release_pr: true` 或手动 Convert to draft
 
 **Secret 传递**：入口层 `secrets: inherit`（推荐），或显式映射 `worker-ci` `workflow_call.secrets` 全集；`worker-ci` 内部对每个 leaf **显式映射最小集**。
 
@@ -176,7 +178,7 @@ alibaba OCR（`open-code-review` / `OCR_LLM_*`）已于 2026-10 移除，见 [ai
 ## 迁移自 push-promote / 旧 draft 默认
 
 1. bump pin 到 `@actions/v0.2.12`（tag 须已存在；公开仓 runner 门控 + 内层嵌套对齐）；仍 pin `@actions/v0.2.6` 时可显式 `create_draft_release_pr: false` 获得相同行为
-2. 复制最新 `templates/ci-release-pr.yml` / `sync-default-branch.yml`
+2. 复制最新 `templates/ci-release-pr.yml` / `sync-default-branch.yml` / `ci-transient-rematch.yml`
 3. 既有 **open** Release PR：不会被 ensure 改 draft/ready；新 PR 按新默认创建
 4. 需要 draft 闸门：`create_draft_release_pr: true` 或手动 Convert to draft
 

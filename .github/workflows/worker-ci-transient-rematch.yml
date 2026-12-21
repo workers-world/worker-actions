@@ -22,10 +22,18 @@ on:
       builds_gate_result:
         type: string
         default: skipped
-      actions_bundle_ref:
-        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.75，须含 tools/lib/transient-ci-rematch.mjs）
+      merge_result:
+        description: release-auto-merge job result（failure 时与 verify 等一并评估瞬时 rematch）
         type: string
-        default: actions/v0.2.75
+        default: skipped
+      ensure_result:
+        description: ensure-release-pr job result（push 上 failure 时评估瞬时 rematch；strategy-monitor#110）
+        type: string
+        default: skipped
+      actions_bundle_ref:
+        description: checkout worker-actions tools 用的 git ref（默认 actions/v0.2.80，须含 tools/lib/transient-ci-rematch.mjs + catalog）
+        type: string
+        default: actions/v0.2.80
     secrets:
       GHA_TOKEN:
         description: 跨仓 checkout worker-actions（未传则用 GITHUB_TOKEN）
@@ -39,8 +47,11 @@ jobs:
       contains(fromJSON('["failure"]'), inputs.verify_result) ||
       contains(fromJSON('["failure"]'), inputs.workflow_lint_result) ||
       contains(fromJSON('["failure"]'), inputs.qodana_result) ||
-      contains(fromJSON('["failure"]'), inputs.builds_gate_result)
-    runs-on: ubuntu-latest
+      contains(fromJSON('["failure"]'), inputs.builds_gate_result) ||
+      contains(fromJSON('["failure"]'), inputs.merge_result) ||
+      contains(fromJSON('["failure"]'), inputs.ensure_result)
+    # 私有仓跟 GHA_RUNNER：hosted billing/spending 失败时 ubuntu-latest 无法启动（与 pure-destin-gate #389 同因）
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -48,7 +59,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout worker-actions tools
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.79
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.80
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref }}
@@ -96,8 +107,12 @@ jobs:
             MAX_REMATCH_ATTEMPTS,
             rematchSleepMsBeforeRerun,
           } from './tools/lib/transient-ci-rematch.mjs';
+          import {
+            mergeAnnotationsWithFailedLogs,
+            readFailedJobLogs,
+          } from './tools/lib/rematch-failed-logs.mjs';
 
-          const annotations = process.env.ANNOTATIONS ?? '';
+          let annotations = process.env.ANNOTATIONS ?? '';
           const runAttempt = Number(process.env.RUN_ATTEMPT || '1');
           let msSincePrevious = null;
           let runBranch = '';
@@ -137,13 +152,29 @@ jobs:
             }
           }
 
-          const decision = evaluateTransientRematch({
+          let decision = evaluateTransientRematch({
             annotations,
             runAttempt,
             msSincePreviousAttempt: msSincePrevious,
             failedHeadSha: process.env.HEAD_SHA,
             currentHeadSha: CURRENT_HEAD_SHA || null,
           });
+          // annotation 常只有「Process completed with exit code 1」；GH API TCP 超时在 job log 里。
+          let usedFailedLogs = false;
+          if (!decision.rematch && decision.reason === 'ci.unknown.unclassified.none') {
+            const logs = readFailedJobLogs(process.env.RUN_ID);
+            if (logs) {
+              annotations = mergeAnnotationsWithFailedLogs(annotations, logs);
+              usedFailedLogs = true;
+              decision = evaluateTransientRematch({
+                annotations,
+                runAttempt,
+                msSincePreviousAttempt: msSincePrevious,
+                failedHeadSha: process.env.HEAD_SHA,
+                currentHeadSha: CURRENT_HEAD_SHA || null,
+              });
+            }
+          }
 
           const summary = [
             '## transient rematch',
@@ -156,6 +187,7 @@ jobs:
             `| run_attempt | ${runAttempt} / max ${MAX_REMATCH_ATTEMPTS} |`,
             `| signature | \`${decision.signatureId ?? ''}\` |`,
             `| veto | \`${decision.vetoId ?? ''}\` |`,
+            `| failed_logs | ${usedFailedLogs} |`,
             `| verify/lint/qodana/builds | ${process.env.VERIFY} / ${process.env.LINT} / ${process.env.QODANA} / ${process.env.BUILDS} |`,
             `| decision | **${decision.reason}** (rematch=${decision.rematch}) |`,
           ].join('\n');
@@ -203,6 +235,35 @@ jobs:
             }
           }
 
-          execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], { stdio: 'inherit' });
-          console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
+          // In-run rematch 与目标 run 同生命周期：GitHub 拒绝对仍 in_progress 的 run 调
+          // rerun（「already running」）。常见于 rematch 自身尚未结束、或并行 ci-summary。
+          // 软退出 0，避免 rematch job 再标红；真正自愈靠消费者 workflow_run rematch
+          // （见 market-qa-agent ci-transient-rematch.yml / worker-actions dogfood）。
+          try {
+            execFileSync('gh', ['run', 'rerun', String(process.env.RUN_ID), '--failed'], {
+              stdio: 'inherit',
+            });
+            console.log(`Triggered gh run rerun --failed (${decision.signatureId})`);
+          } catch (err) {
+            const msg = [
+              err && err.stderr,
+              err && err.stdout,
+              err && err.message,
+              String(err),
+            ]
+              .filter(Boolean)
+              .join('\n');
+            if (/already running|cannot be rerun/i.test(msg)) {
+              console.log(
+                `Defer rerun: workflow still running (expected while in-run rematch is active); ` +
+                  `signature=${decision.signatureId}. Prefer workflow_run rematch after completion.`,
+              );
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                `\ndefer: **already_running** (in-run rematch cannot rerun its own run)\n`,
+              );
+              process.exit(0);
+            }
+            throw err;
+          }
           EOF

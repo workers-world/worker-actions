@@ -98,7 +98,7 @@ uses: workers-world/worker-actions/.github/workflows/worker-sync-packages-lock.y
 
 **无需**本地 `git tag` / 手工合 开发轨→master / 在 tag 存在前改业务仓 pin。发版 = 在 Release PR 里 bump `package.json` 的 `version`，tag 由 CI 打出（与 `framework_sdk_worker` 的 `package.json` → publish → `v*` tag 同一语义）。
 
-（`$/` 同仓语法须 github.com 托管 runner 或 runner ≥ 2.336.0；actionlint 1.7.x 尚不识别 `$/`，`workflow-lint` 内已有对应 ignore。）
+（`$/` 同仓语法须 github.com 托管 runner 或 runner ≥ 2.336.0；actionlint 1.7.x 尚不识别 `$/` 与已文档化的 `job.workflow_*`，`workflow-lint` 内已有对应 ignore。）
 
 ## master ↔ `dev_*`：何时合、何时别合
 

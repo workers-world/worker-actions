@@ -78,7 +78,7 @@ jobs:
           fetch-tags: "true"  # 内层 pin 一致性读 actions/v* tag，避免 step 内 git fetch --tags
           persist-credentials: "false"  # 纯只读 lint，不留凭据
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
 
@@ -312,13 +312,18 @@ jobs:
             -ignore 'specifying action "\$/.*'
             -ignore 'reusable workflow call "\$/.*'
           )
+          # job.workflow_* 为 GitHub.com 已文档化的 reusable workflow 身份（含 rematch 默认 tools ref）
+          # actionlint 1.7.12 的 job 对象类型尚未收录；未知 job.* 仍失败
+          IGNORE_JOB_WORKFLOW=(
+            -ignore 'property "workflow_(sha|ref|repository|file_path)" is not defined in object type'
+          )
           # style/info 不阻断：SC2129 多行重定向、SC2016 单引号字面量、SC2119 函数 "$@"
           IGNORE_STYLE=(
             -ignore 'shellcheck reported issue in this script: SC2129:'
             -ignore 'shellcheck reported issue in this script: SC2016:'
             -ignore 'shellcheck reported issue in this script: SC2119:'
           )
-          actionlint -color "${IGNORE_DOLLAR[@]}" "${IGNORE_STYLE[@]}"
+          actionlint -color "${IGNORE_DOLLAR[@]}" "${IGNORE_JOB_WORKFLOW[@]}" "${IGNORE_STYLE[@]}"
           # 勿对 .github/actions/**/action.yml 直接跑 actionlint：会按 workflow 解析而误报缺 on/jobs。
           # composite 的 inputs/用法由引用它的 workflow 在 actionlint 时一并校验。
 

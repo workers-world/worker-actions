@@ -10,7 +10,7 @@ name: Worker ensure release PR
 # Caller（push job）：
 #   if: worker-ci pure-destin-gate release_track + push（勿仅用 startsWith dev_）
 #   permissions: {}   # 建 PR 走 PAT，勿 contents/pull-requests
-#   uses: workers-world/worker-actions/.github/workflows/worker-ensure-release-pr.yml@actions/v0.2.79
+#   uses: workers-world/worker-actions/.github/workflows/worker-ensure-release-pr.yml@actions/v0.2.80
 #   secrets: inherit   # 或显式映射 workflow_call.secrets（GHA_TOKEN、RELEASE_BOT_*）
 #   with:
 #     release_branch: ${{ github.ref_name }}
@@ -133,9 +133,34 @@ jobs:
             echo "Skip: release_branch must be pure destin dev_X_Y_Z (numeric segments only)"
             exit 0
           fi
+          # gh api compare 偶发 TCP connection timed out（gate.gha_ci / market-qa#145）；有界 timeout+retry，避免单次挂起数分钟后红灯。
+          gh_api_jq() {
+            local path="$1" jq_expr="$2"
+            local attempt=1
+            local out=""
+            local errf
+            errf="$(mktemp)"
+            while true; do
+              if out="$(timeout 60 gh api "$path" --jq "$jq_expr" 2>"$errf")"; then
+                rm -f "$errf"
+                printf '%s' "$out"
+                return 0
+              fi
+              if [ "$attempt" -ge 3 ]; then
+                echo "::error::gh api ${path} failed after ${attempt} attempts:" >&2
+                cat "$errf" >&2 || true
+                rm -f "$errf"
+                return 1
+              fi
+              echo "::warning::gh api ${path} attempt ${attempt} failed; retrying…" >&2
+              cat "$errf" >&2 || true
+              sleep $((attempt * 5))
+              attempt=$((attempt + 1))
+            done
+          }
           existing="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
-          ahead_by="$(gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.ahead_by')"
-          behind_by="$(gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.behind_by')"
+          ahead_by="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.ahead_by')"
+          behind_by="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.behind_by')"
           needs_sync=false
           if [ "${behind_by}" != "0" ]; then
             needs_sync=true
@@ -161,7 +186,7 @@ jobs:
 
       - name: Checkout release branch
         if: steps.preflight.outputs.short_circuit != 'true' && (steps.preflight.outputs.needs_sync == 'true' || inputs.skip_lock_precheck != true)
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.79
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.80
         with:
           fetch-depth: 0
           ref: ${{ inputs.release_branch }}
@@ -170,7 +195,7 @@ jobs:
       - name: Require package-lock in sync before release PR
         if: steps.preflight.outputs.short_circuit != 'true' && inputs.skip_lock_precheck != true
         # 跨仓 workflow_call 时 uses: ./ 解析到 caller 仓；见 docs/actions-releases.md
-        uses: workers-world/worker-actions/.github/actions/package-lock-in-sync@actions/v0.2.79
+        uses: workers-world/worker-actions/.github/actions/package-lock-in-sync@actions/v0.2.80
         id: lock_gate
         with:
           skip_dry_run: "true"
@@ -186,7 +211,7 @@ jobs:
         id: sync-master
         if: steps.preflight.outputs.short_circuit != 'true' && steps.preflight.outputs.needs_sync == 'true'
         # 跨仓 workflow_call 时 uses: ./ 解析到 caller 仓；见 docs/actions-releases.md
-        uses: workers-world/worker-actions/.github/actions/sync-master-into-release-branch@actions/v0.2.79
+        uses: workers-world/worker-actions/.github/actions/sync-master-into-release-branch@actions/v0.2.80
         with:
           release_branch: ${{ inputs.release_branch }}
           master_branch: ${{ inputs.master_branch }}
@@ -222,7 +247,31 @@ jobs:
             echo "pr_number=${existing}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ahead_by="$(gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.ahead_by')"
+          gh_api_jq() {
+            local path="$1" jq_expr="$2"
+            local attempt=1
+            local out=""
+            local errf
+            errf="$(mktemp)"
+            while true; do
+              if out="$(timeout 60 gh api "$path" --jq "$jq_expr" 2>"$errf")"; then
+                rm -f "$errf"
+                printf '%s' "$out"
+                return 0
+              fi
+              if [ "$attempt" -ge 3 ]; then
+                echo "::error::gh api ${path} failed after ${attempt} attempts:" >&2
+                cat "$errf" >&2 || true
+                rm -f "$errf"
+                return 1
+              fi
+              echo "::warning::gh api ${path} attempt ${attempt} failed; retrying…" >&2
+              cat "$errf" >&2 || true
+              sleep $((attempt * 5))
+              attempt=$((attempt + 1))
+            done
+          }
+          ahead_by="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.ahead_by')"
           if [ "${ahead_by}" = "0" ]; then
             echo "Skip: no commits on ${RELEASE_BRANCH} ahead of ${MASTER_BRANCH} (nothing to release)"
             echo "pr_number=" >> "$GITHUB_OUTPUT"
@@ -233,7 +282,9 @@ jobs:
             DRAFT_ARGS=(--draft)
           fi
           pr_create_err="$(mktemp)"
-          if ! gh pr create --repo "$REPO" \
+          # timeout：gh 偶发在 GraphQL 已成功建 PR 后挂起；失联/挂起时先查是否已有 open PR（strategy-monitor#110）
+          set +e
+          timeout 180 gh pr create --repo "$REPO" \
             --base "$MASTER_BRANCH" \
             --head "$RELEASE_BRANCH" \
             --title "${PR_TITLE_PREFIX} ${RELEASE_BRANCH} → ${MASTER_BRANCH}" \
@@ -248,10 +299,19 @@ jobs:
 
           > 由 `worker-ensure-release-pr` 创建。
           EOF
-          )" 2>"${pr_create_err}"; then
+          )" 2>"${pr_create_err}"
+          create_rc=$?
+          set -e
+          if [ "${create_rc}" -ne 0 ]; then
             if grep -q 'No commits between' "${pr_create_err}"; then
               echo "Skip: no commits between ${MASTER_BRANCH} and ${RELEASE_BRANCH} (gh pr create)"
               echo "pr_number=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            raced="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
+            if [ -n "${raced}" ]; then
+              echo "::notice::gh pr create failed/timed out (rc=${create_rc}) but open Release PR #${raced} exists — treating as success"
+              echo "pr_number=${raced}" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             cat "${pr_create_err}" >&2
