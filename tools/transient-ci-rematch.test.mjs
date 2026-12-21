@@ -347,6 +347,19 @@ test('worker-ci-workflow-run-rematch checks out tools to .ww-gha and targets cal
   assert.doesNotMatch(wf, /workflow_run:/);
 });
 
+test('workflow-lint ignores actionlint 1.7.12 false positive on documented job.workflow_*', () => {
+  const lint = fs.readFileSync(
+    path.join(root, '.github/workflows/worker-workflow-lint.yml'),
+    'utf8',
+  );
+  assert.match(
+    lint,
+    /-ignore 'property "workflow_\(sha\|ref\|repository\|file_path\)" is not defined in object type'/,
+  );
+  assert.match(lint, /IGNORE_JOB_WORKFLOW/);
+  assert.match(lint, /actionlint -color "\$\{IGNORE_DOLLAR\[@\]\}" "\$\{IGNORE_JOB_WORKFLOW\[@\]\}" "\$\{IGNORE_STYLE\[@\]\}"/);
+});
+
 test('consumer ci-transient-rematch template is a thin reusable caller', () => {
   const wf = fs.readFileSync(
     path.join(root, 'templates/ci-transient-rematch.yml'),
