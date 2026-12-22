@@ -1,0 +1,110 @@
+name: Worker fleet auto-merge
+
+# fleet:ready bot PR → destin（dev_*）：verify 绿后 squash merge。
+# 不处理 Release PR（dev_* → master）；那条仍走 worker-release-auto-merge。
+#
+# Caller 须 needs verify，且仅 pull_request → dev_* + fleet 标签时调用。
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: github.event.pull_request.number
+        required: true
+        type: string
+      head_sha:
+        description: 本次 run 门禁校验过的 PR head SHA
+        required: true
+        type: string
+      bot:
+        description: "写操作凭证通道：pat（默认，GHA_TOKEN）| app"
+        type: string
+        default: "pat"
+    secrets:
+      GHA_TOKEN:
+        required: false
+      RELEASE_BOT_PRIVATE_KEY:
+        required: false
+      RELEASE_BOT_APP_ID:
+        required: false
+
+permissions: {}
+
+jobs:
+  merge:
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - name: Mint GitHub App token
+        id: bot-token
+        if: inputs.bot == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_BOT_APP_ID || secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Ensure GitHub CLI
+        run: |
+          set -euo pipefail
+          if command -v gh >/dev/null 2>&1; then
+            gh --version
+            exit 0
+          fi
+          echo "::error::gh CLI 不可用"
+          exit 1
+
+      - name: Merge fleet PR
+        env:
+          GH_TOKEN: ${{ steps.bot-token.outputs.token || secrets.GHA_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::缺少写凭证（GHA_TOKEN 或 RELEASE_BOT_*）"
+            exit 1
+          fi
+          if ! command -v gh >/dev/null 2>&1; then
+            echo "::error::gh CLI 不可用"
+            exit 1
+          fi
+
+          pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state,mergeable,baseRefName,headRefOid,headRefName,isDraft,labels,title)"
+          state="$(printf '%s' "$pr_json" | jq -r '.state')"
+          mergeable="$(printf '%s' "$pr_json" | jq -r '.mergeable')"
+          base="$(printf '%s' "$pr_json" | jq -r '.baseRefName')"
+          head_oid="$(printf '%s' "$pr_json" | jq -r '.headRefOid')"
+          is_draft="$(printf '%s' "$pr_json" | jq -r '.isDraft')"
+
+          if [ "$state" != "OPEN" ]; then
+            echo "PR #${PR_NUMBER} is ${state}, skip merge"
+            exit 0
+          fi
+          if [ "$is_draft" = "true" ]; then
+            echo "::notice::PR #${PR_NUMBER} is draft; skip fleet merge"
+            exit 0
+          fi
+          case "$base" in
+            dev_*) ;;
+            *)
+              echo "::error::PR base is ${base}, expected dev_*"
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$pr_json" | jq -e '.labels[].name == "fleet:ready"' >/dev/null; then
+            echo "::notice::PR #${PR_NUMBER} missing fleet:ready; skip"
+            exit 0
+          fi
+          if [ "$head_oid" != "$EXPECTED_HEAD_SHA" ]; then
+            echo "::error::PR #${PR_NUMBER} head 已变为 ${head_oid}（本 run 验证的是 ${EXPECTED_HEAD_SHA}），拒绝 merge"
+            exit 1
+          fi
+          if [ "$mergeable" != "MERGEABLE" ]; then
+            echo "::error::PR #${PR_NUMBER} is not mergeable (${mergeable})"
+            exit 1
+          fi
+
+          gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --delete-branch=false
+          echo "Merged fleet PR #${PR_NUMBER} → ${base}"

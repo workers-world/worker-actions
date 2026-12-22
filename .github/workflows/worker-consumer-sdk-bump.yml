@@ -2,7 +2,7 @@ name: Consumer SDK pin bump
 
 # SDK fanout（deploy-tracker SdkReleaseWorkflow 06 步 dispatch；也支持手动）：
 # SDK 包 v* tag 成立后，把消费方 package.json 的 npm:@workers-world/<pkg>@x.y.z pin
-# 升到目标版本并开 PR（不自动合并；合并留给波次编排与人）。
+# 升到目标版本并开 PR（fleet catalog sdk-pin.autoMerge 默认 squash auto-merge）。
 # 消费方清单来自 deploy-tracker GET /v1/consumers?dep=<package>&status=upgradable（WW-151）。
 on:
   workflow_dispatch:
