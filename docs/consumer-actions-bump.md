@@ -96,7 +96,7 @@ API 返回 **0** 个仓时 workflow **失败**，并提示检查 Phase 2 `dep=wo
 
 - [ ] App 已安装到 **所有** 需自动 bump 的消费者仓，且具备 Contents + Pull requests + **Workflows** 写
 - [ ] 各消费者仓 Settings → Actions → General：**Allow GitHub Actions to create and approve pull requests**
-- [ ] 各消费者仓 Settings → General → **Allow auto-merge**（Phase 2 `fleet:ready` PR 需要）
+- [ ] 各消费者仓 Settings → General → **Allow auto-merge**（Phase 2 `fleet:ready` PR 需要；也可用 worker-support-action `enable-allow-auto-merge` / `fleet-merge-ready` 收口）
 - [ ] worker-actions 仓可读 `RELEASE_BOT_*`（与 `release-actions-bundle` 相同）
 - [ ] **`RULES_ADMIN_TOKEN`** Secret +（可选）**`CONSUMERS_API_BASE`** Variable 已配置
 - [ ] deploy-tracker Phase 2 已提供 `dep=worker-actions` 的 upgradable 列表（否则 fanout 会报空列表错误）

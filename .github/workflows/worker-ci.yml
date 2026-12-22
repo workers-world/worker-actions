@@ -11,7 +11,7 @@ name: Worker CI
 #   - push 默认不跑 verify / workflow-lint；verify 仅在 pull_request（门禁）；push 仍跑 sync-lock，ensure 等其完成（#132）
 #   - #221 R7/R9：correctness_on_builds 时 GHA verify 跳过 check∥test（Builds build command）；npm ci 仍在 GHA（R9 回滚 R8）；builds-correctness-gate 自适应 poll（R11）
 #   - skip_workflow_lint（默认 true）/ skip_ai_review / Qodana 未启用时 job 级不启动（不跑 skip-ack 空 runner）
-#   - github-actions[bot]（lock-bot）跳过 lint/verify/qodana/ai-review/ensure
+#   - github-actions[bot]（lock-bot）跳过 lint/qodana/ai-review/ensure；fleet bot PR（fleet:ready 或 chore/bump-* / bot/* → dev_*）仍跑 verify，绿后 squash 合入 destin
 #
 # Caller（业务仓 .github/workflows/ci.yml）典型用法：
 #   permissions:
@@ -21,7 +21,7 @@ name: Worker CI
 #     issues: write
 #     actions: write   # nested qodana（PR 限频 cache）
 #     checks: read     # nested notify-blocked
-#   uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@actions/v0.2.80
+#   uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@actions/v0.2.82
 #   secrets: inherit   # 或显式映射 workflow_call.secrets 全集（zizmor secrets-inherit / medium）
 #   with:
 #     sync_packages_lock: true
@@ -191,13 +191,13 @@ jobs:
     outputs:
       skip_packages_jobs: ${{ steps.admit.outputs.skip_packages_jobs }}
     steps:
-      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.80
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.82
         with:
           fetch-depth: 0
           persist-credentials: "false"
       - name: Classify push diff (noise vs packages jobs)
         id: admit
-        uses: workers-world/worker-actions/.github/actions/push-ci-admission@actions/v0.2.80
+        uses: workers-world/worker-actions/.github/actions/push-ci-admission@actions/v0.2.82
 
   # workflow-lint：仅 PR；push 不跑。拿不到路径时 PR 上跑一次（避免 paths-filter 再花 1 分钟）。
   workflow-lint:
@@ -213,7 +213,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: workers-world/worker-actions/.github/workflows/worker-workflow-lint.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-workflow-lint.yml@actions/v0.2.82
     with:
       runner: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
       zizmor_baseline_repository: workers-world/worker-actions
@@ -235,6 +235,15 @@ jobs:
         (
           github.event_name == 'pull_request' &&
           github.event.action == 'synchronize'
+        ) ||
+        (
+          github.event_name == 'pull_request' &&
+          startsWith(github.base_ref, 'dev_') &&
+          (
+            contains(github.event.pull_request.labels.*.name, 'fleet:ready') ||
+            startsWith(github.head_ref, 'chore/bump-') ||
+            startsWith(github.head_ref, 'bot/')
+          )
         )
       ) &&
       (
@@ -253,7 +262,7 @@ jobs:
       contents: write
       packages: read
       actions: write
-    uses: workers-world/worker-actions/.github/workflows/worker-verify.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-verify.yml@actions/v0.2.82
     # 最小 secret 集：GHA_TOKEN 读 Packages；RELEASE_BOT_* 仅 bot=app 时由 sync-lock 消费
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
@@ -285,7 +294,7 @@ jobs:
       checks: read
       contents: read
     steps:
-      - uses: workers-world/worker-actions/.github/actions/builds-correctness-gate@actions/v0.2.80
+      - uses: workers-world/worker-actions/.github/actions/builds-correctness-gate@actions/v0.2.82
         with:
           head_sha: ${{ github.event.pull_request.head.sha }}
           check_context: ${{ inputs.builds_check_context }}
@@ -337,7 +346,7 @@ jobs:
       issues: write
       # nested worker-qodana-scan 需 actions: write（qodana-scan-gate PR 限频 cache）
       actions: write
-    uses: workers-world/worker-actions/.github/workflows/worker-qodana-scan.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-qodana-scan.yml@actions/v0.2.82
     # 最小 secret 集：qodana 只需 QODANA_TOKEN（Org 未配置时为空，由 gate skip，不报错）
     secrets:
       QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
@@ -364,7 +373,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: workers-world/worker-actions/.github/workflows/ai-pr-review.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/ai-pr-review.yml@actions/v0.2.82
     secrets:
       AI_REVIEW_LLM_TOKEN: ${{ secrets.AI_REVIEW_LLM_TOKEN }}
       AI_REVIEW_LLM_URL: ${{ secrets.AI_REVIEW_LLM_URL }}
@@ -392,7 +401,7 @@ jobs:
       (needs.builds-correctness-gate.result == 'success' || needs.builds-correctness-gate.result == 'skipped')
     # merge 凭证走 PAT（GHA_TOKEN）或 App（bot=app）；勿给 GITHUB_TOKEN 写权限
     permissions: {}
-    uses: workers-world/worker-actions/.github/workflows/worker-release-auto-merge.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-release-auto-merge.yml@actions/v0.2.82
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -400,6 +409,32 @@ jobs:
     with:
       pr_number: ${{ format('{0}', github.event.pull_request.number) }}
       head_ref: ${{ github.head_ref }}
+      head_sha: ${{ github.event.pull_request.head.sha }}
+      bot: ${{ inputs.bot }}
+
+  fleet-auto-merge:
+    needs: [pure-destin-gate, verify]
+    if: |
+      always() &&
+      github.event_name == 'pull_request' &&
+      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+      startsWith(github.base_ref, 'dev_') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false &&
+      needs.verify.result == 'success' &&
+      (
+        contains(github.event.pull_request.labels.*.name, 'fleet:ready') ||
+        startsWith(github.head_ref, 'chore/bump-') ||
+        startsWith(github.head_ref, 'bot/')
+      )
+    permissions: {}
+    uses: workers-world/worker-actions/.github/workflows/worker-fleet-auto-merge.yml@actions/v0.2.82
+    secrets:
+      GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      RELEASE_BOT_APP_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+    with:
+      pr_number: ${{ format('{0}', github.event.pull_request.number) }}
       head_sha: ${{ github.event.pull_request.head.sha }}
       bot: ${{ inputs.bot }}
 
@@ -420,7 +455,7 @@ jobs:
       )
     permissions:
       pull-requests: write
-    uses: workers-world/worker-actions/.github/workflows/worker-ci-failure-comment.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-failure-comment.yml@actions/v0.2.82
     with:
       pr_number: ${{ format('{0}', github.event.pull_request.number) }}
       head_ref: ${{ github.head_ref }}
@@ -514,7 +549,7 @@ jobs:
           (needs.builds-correctness-gate.result == 'success' || needs.builds-correctness-gate.result == 'skipped')
         )
       )
-    uses: workers-world/worker-actions/.github/workflows/worker-notify-release-pr-blocked.yml@actions/v0.2.80
+    uses: workers-world/worker-actions/.github/workflows/worker-notify-release-pr-blocked.yml@actions/v0.2.82
     # 最小 secret 集：发信走 NOTIFY_*；GHA_TOKEN 跨仓拉取 annotation helper（公开仓可空）
     secrets:
       NOTIFY_GHA_TOKEN: ${{ secrets.NOTIFY_GHA_TOKEN }}
@@ -530,7 +565,7 @@ jobs:
 
   # 仪器：进来多少 job、哪些 skipped、估算 hosted 分钟下界（文章「Claude 的眼睛」）
   ci-summary:
-    needs: [pure-destin-gate, push-admission, workflow-lint, verify, builds-correctness-gate, ensure-release-pr, qodana, ai-pr-review, release-auto-merge]
+    needs: [pure-destin-gate, push-admission, workflow-lint, verify, builds-correctness-gate, ensure-release-pr, qodana, ai-pr-review, release-auto-merge, fleet-auto-merge]
     if: always()
     runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 2
@@ -555,13 +590,14 @@ jobs:
           QODANA_R: ${{ needs.qodana.result }}
           AI_REVIEW_R: ${{ needs.ai-pr-review.result }}
           MERGE_R: ${{ needs.release-auto-merge.result }}
+          FLEET_MERGE_R: ${{ needs.fleet-auto-merge.result }}
           QODANA_VAR: ${{ vars.QODANA_ENABLED }}
           QODANA_VAR_WW: ${{ vars.WORKERS_WORLD_QODANA_ENABLED }}
         run: |
           set -euo pipefail
           # skipped / cancelled 不占 hosted 分钟；其余约 ≥1 计费分钟/job
           ran=0
-          for r in "$LINT_R" "$VERIFY_R" "$BUILDS_GATE_R" "$ENSURE_R" "$QODANA_R" "$AI_REVIEW_R" "$MERGE_R"; do
+          for r in "$LINT_R" "$VERIFY_R" "$BUILDS_GATE_R" "$ENSURE_R" "$QODANA_R" "$AI_REVIEW_R" "$MERGE_R" "$FLEET_MERGE_R"; do
             case "$r" in
               success|failure) ran=$((ran + 1)) ;;
             esac
@@ -593,6 +629,7 @@ jobs:
             echo "| qodana | \`${QODANA_R}\` |"
             echo "| ai-pr-review | \`${AI_REVIEW_R}\` |"
             echo "| release-auto-merge | \`${MERGE_R}\` |"
+            echo "| fleet-auto-merge | \`${FLEET_MERGE_R}\` |"
             echo ""
             echo "**估算启动过的 hosted job 数（含本 summary）≈ ${ran}**（≈ GitHub Linux 计费分钟下界；短 job 按 1 分钟取整）。"
             echo ""

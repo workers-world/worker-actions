@@ -4,7 +4,7 @@
  * 与 consumer-actions-bump/bump-consumer.mjs 同款骨架，差异：
  *   - 改写 package.json 的 SDK alias pin（rewrite-sdk-pin.mjs）
  *   - lock 用 npm install --package-lock-only 刷新（需 GHA_TOKEN read:packages）
- *   - 只开 PR，不自动合并（SDK bump 会触发业务仓重建/重部署，合并留给波次编排与人）
+ *   - 开 PR 后按 fleet catalog sdk-pin.autoMerge 启用 squash auto-merge
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,6 +12,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareSdkVersions, rewriteSdkPinContent } from "./rewrite-sdk-pin.mjs";
+import {
+  applyFleetAutoMerge,
+  loadFleetCatalog,
+} from "../lib/fleet-auto-merge.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -70,6 +74,25 @@ function ghJson(args) {
 
 function notice(msg) {
   console.log(`::notice title=consumer-sdk-bump::${msg.replace(/\n/g, " ")}`);
+}
+
+/** @param {string} repo @param {number} prNumber @param {string} body */
+function applySdkFleetAutoMerge(repo, prNumber, body) {
+  const catalog = loadFleetCatalog((args) => gh(args));
+  try {
+    applyFleetAutoMerge({
+      repo,
+      prNumber,
+      typeId: "sdk-pin",
+      body,
+      gh: (args) => gh(args),
+      catalog,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`::error title=consumer-sdk-bump::auto-merge failed on ${repo}#${prNumber}: ${msg}`);
+    throw err;
+  }
 }
 
 function warning(msg) {
@@ -248,7 +271,9 @@ export async function bumpSdkConsumerRepo(repo, packageName, version, options = 
       prNumber = existing.number;
       gh(["pr", "edit", prNumber.toString(), "--repo", repo, "--body", prBody]);
       notice(`Updated existing bump PR #${prNumber} on ${repo} → ${version}`);
+      applySdkFleetAutoMerge(repo, prNumber, prBody);
     } else {
+      spawnSync("gh", ["label", "create", "fleet:sdk-pin", "--repo", repo, "--color", "1d76db", "--description", "Fleet bot PR type sdk-pin"], { encoding: "utf8" });
       const created = gh([
         "pr",
         "create",
@@ -260,6 +285,8 @@ export async function bumpSdkConsumerRepo(repo, packageName, version, options = 
         headBranch,
         "--title",
         prTitle,
+        "--label",
+        "fleet:sdk-pin",
         "--body",
         prBody,
       ]);
@@ -283,6 +310,7 @@ export async function bumpSdkConsumerRepo(repo, packageName, version, options = 
         ]),
       );
       prNumber = Number(list);
+      applySdkFleetAutoMerge(repo, prNumber, prBody);
     }
 
     appendSummary([

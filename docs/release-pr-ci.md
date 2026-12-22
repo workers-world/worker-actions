@@ -23,6 +23,7 @@ flowchart LR
 | `push` → `dev_*`（非 bot） | `sync-lock`（若启用，任意 `dev_*` 前缀）；**纯开发轨** push 另跑 `ensure-release-pr`（默认 **ready**）；**Sync default branch**（仅当默认分支 ≠ 当前 ref） |
 | `push` → `dev_*`（`github-actions[bot]`） | **跳过** push 侧 job；lock 提交 **synchronize** Release PR 时会跑 **verify**（lock 已在 tip 同步） |
 | `pull_request` → `master`（head=纯开发轨 `dev_X_Y_Z`，非 draft） | **verify**（唯一全量门禁）；可选 `workflow-lint`（`skip_workflow_lint: false`）；可选 qodana / AI review（非门禁）；**auto-merge**（门禁绿） |
+| `pull_request` → `dev_*` 且 `fleet:ready`（或 bot head `chore/bump-*` / `bot/*`） | **verify**（即使 actor 是 `github-actions[bot]`）；verify 绿后 **fleet-auto-merge** squash 合入 destin |
 | `pull_request`（仍 draft） | verify / lint / 可选扫描；**不** auto-merge（`require_non_draft_pr` 默认 true） |
 | `ready_for_review` | 非 draft 后与上相同 + **auto-merge**（门禁绿） |
 

@@ -11,12 +11,15 @@ import {
   buildDispositionCommentBody,
   buildPhase2PrBody,
   compareActionsTags,
-  FLEET_LABEL_READY,
   FLEET_LABEL_SUPERSEDED,
   maxOuterWorkflowPinTag,
   parseBumpTitleTag,
 } from "./fleet-pin-gate.mjs";
 import { rewriteWorkflowPinTree } from "./rewrite-workflow-pins.mjs";
+import {
+  applyFleetAutoMerge,
+  loadFleetCatalog,
+} from "../lib/fleet-auto-merge.mjs";
 
 const WORKER_ACTIONS_REPO =
   process.env.WORKER_ACTIONS_REPO || "workers-world/worker-actions";
@@ -158,32 +161,24 @@ function closeBumpPrWithDisposition(repo, prNumber, body) {
  * @param {string} body
  */
 function applyFleetReadyAutoMerge(repo, prNumber, body) {
-  ensureRepoLabel(
-    repo,
-    FLEET_LABEL_READY,
-    "0e8a16",
-    "Fleet pin bump ready for auto-merge when checks green (Gate P2)",
-  );
-  gh([
-    "pr",
-    "edit",
-    prNumber.toString(),
-    "--repo",
-    repo,
-    "--body",
-    body,
-    "--add-label",
-    FLEET_LABEL_READY,
-  ]);
-  gh([
-    "pr",
-    "merge",
-    prNumber.toString(),
-    "--repo",
-    repo,
-    "--auto",
-    "--squash",
-  ]);
+  const catalog = loadFleetCatalog((args) => gh(args));
+  try {
+    const result = applyFleetAutoMerge({
+      repo,
+      prNumber,
+      typeId: "actions-pin",
+      body,
+      gh: (args) => gh(args),
+      catalog,
+    });
+    if (!result.autoMerge) {
+      notice(`Gate P2: catalog actions-pin autoMerge=false; labeled only on PR #${prNumber}`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`::error title=consumer-actions-bump::Gate P2 auto-merge failed on ${repo}#${prNumber}: ${msg}`);
+    throw err;
+  }
 }
 
 /** @returns {string | null} first line stdout, or null if empty / missing ref */
@@ -510,6 +505,7 @@ Force-updated head \`${headBranch}\` to \`${tagName}\` (${totalReplacements} pin
       ]);
       gh(["pr", "edit", prNumber.toString(), "--repo", repo, "--title", prTitle]);
     } else {
+      ensureRepoLabel(repo, "fleet:actions-pin", "1d76db", "Fleet bot PR type actions-pin");
       const createdUrl = gh([
         "pr",
         "create",
@@ -521,6 +517,8 @@ Force-updated head \`${headBranch}\` to \`${tagName}\` (${totalReplacements} pin
         headBranch,
         "--title",
         prTitle,
+        "--label",
+        "fleet:actions-pin",
         "--body",
         prBody,
       ]);
@@ -546,7 +544,7 @@ Force-updated head \`${headBranch}\` to \`${tagName}\` (${totalReplacements} pin
     }
 
     applyFleetReadyAutoMerge(repo, prNumber, prBody);
-    notice(`Gate P2: enabled auto-merge (squash) + ${FLEET_LABEL_READY} on PR #${prNumber}`);
+    notice(`Gate P2: catalog-driven fleet labels/auto-merge applied on PR #${prNumber}`);
 
     appendSummary([
       `### ${repo}`,
