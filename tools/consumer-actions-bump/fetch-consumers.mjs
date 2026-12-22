@@ -2,6 +2,7 @@
 /**
  * Deploy-tracker consumers API client (WW-151 Phase 1 API; dep=worker-actions Phase 2).
  * GET {CONSUMERS_API_BASE}/v1/consumers?dep=&status=
+ * Optional POST /v1/consumers/scan?dep= when CONSUMERS_REFRESH=1 (SDK fanout).
  * Authorization: Bearer {RULES_ADMIN_TOKEN} (same token as registry rules admin).
  */
 import fs from "node:fs";
@@ -11,6 +12,8 @@ import { fileURLToPath } from "node:url";
 export const DEFAULT_CONSUMERS_API_BASE = "https://deploy.mailworld.uk";
 export const DEFAULT_CONSUMERS_DEP = "worker-actions";
 export const DEFAULT_CONSUMERS_STATUS = "upgradable";
+export const CONSUMERS_GET_TIMEOUT_MS = 30_000;
+export const CONSUMERS_SCAN_TIMEOUT_MS = 120_000;
 
 /**
  * @param {string} fullName owner/repo
@@ -94,9 +97,59 @@ export function parseConsumersResponse(body) {
  * @param {{
  *   apiBase?: string,
  *   dep?: string,
+ *   token?: string,
+ *   fetchImpl?: typeof fetch,
+ * }} [options]
+ */
+export async function scanDepConsumers(options = {}) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const base = (options.apiBase ?? process.env.CONSUMERS_API_BASE ?? DEFAULT_CONSUMERS_API_BASE).replace(
+    /\/$/,
+    "",
+  );
+  const dep = options.dep ?? process.env.CONSUMERS_DEP ?? DEFAULT_CONSUMERS_DEP;
+  const token =
+    options.token ?? process.env.RULES_ADMIN_TOKEN ?? process.env.CONSUMERS_API_TOKEN;
+
+  if (!token) {
+    throw new Error(
+      "RULES_ADMIN_TOKEN required to call deploy-tracker consumers API (Org Secret on worker-actions)",
+    );
+  }
+
+  const url = `${base}/v1/consumers/scan?${new URLSearchParams({ dep }).toString()}`;
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(CONSUMERS_SCAN_TIMEOUT_MS),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`Consumers scan ${url} → HTTP ${res.status}: ${text.slice(0, 400)}`);
+  }
+  return { dep, apiBase: base };
+}
+
+function consumersRefreshEnabled(options = {}) {
+  if (options.refresh === true) {
+    return true;
+  }
+  const raw = (options.refresh ?? process.env.CONSUMERS_REFRESH ?? "").toString().trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+/**
+ * @param {{
+ *   apiBase?: string,
+ *   dep?: string,
  *   status?: string,
  *   token?: string,
  *   fetchImpl?: typeof fetch,
+ *   refresh?: boolean | string,
  * }} [options]
  */
 export async function fetchUpgradableConsumers(options = {}) {
@@ -116,13 +169,17 @@ export async function fetchUpgradableConsumers(options = {}) {
     );
   }
 
+  if (consumersRefreshEnabled(options)) {
+    await scanDepConsumers({ ...options, fetchImpl, apiBase: base, dep, token });
+  }
+
   const url = `${base}/v1/consumers?${new URLSearchParams({ dep, status }).toString()}`;
   const res = await fetchImpl(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(CONSUMERS_GET_TIMEOUT_MS),
   });
 
   const text = await res.text();
