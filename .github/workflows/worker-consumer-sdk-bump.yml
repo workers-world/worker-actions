@@ -96,6 +96,7 @@ jobs:
         with:
           sparse-checkout: |
             tools/consumer-sdk-bump
+            tools/lib
             .github/actions/ensure-gh-cli
           persist-credentials: false
 
