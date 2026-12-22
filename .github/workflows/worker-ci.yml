@@ -428,7 +428,7 @@ jobs:
         startsWith(github.head_ref, 'bot/')
       )
     permissions: {}
-    uses: workers-world/worker-actions/.github/workflows/worker-fleet-auto-merge.yml@actions/v0.2.83
+    uses: workers-world/worker-actions/.github/workflows/worker-fleet-auto-merge.yml@actions/v0.2.82
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
