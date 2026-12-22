@@ -323,6 +323,7 @@ jobs:
             existing="$(gh pr list --repo "$REPO" --head "$BRANCH" --base "$DESTIN_BRANCH" --state open --json number --jq '.[0].number // empty')"
             if [ -n "$existing" ]; then
               echo "Backfill PR already open: #${existing} (→ ${DESTIN_BRANCH})"
+              pr_number="$existing"
             else
               gh pr create --repo "$REPO" \
                 --base "$DESTIN_BRANCH" \
@@ -336,10 +337,16 @@ jobs:
           - tag_created_this_run: ${TAG_CREATED}
           - Base branch: \`${DESTIN_BRANCH}\`（destin；**不会**直推 master）
 
-          两阶段发版：tag 在 **已对齐全部 nested pin**（含 \`.github/workflows/**\`）的 commit 上打出（须 release-bot App \`workflows:write\`）；本 PR 将 \`manifest/actions-bundle.yaml\` 与 nested pin 回填 **destin**，再经正常 destin→master Release 单向合入 master。回填分支 push 与开 PR 均走 App token（**非** \`GITHUB_TOKEN\`），以便 \`ci.yml\` 直接跑 workflow-lint。**PR 标题**与 commit subject 含 \`[skip actions-release]\`（squash subject **或** merge commit 的 PR 标题行），不会再打 tag。
+          两阶段发版：tag 在 **已对齐全部 nested pin**（含 \`.github/workflows/**\`）的 commit 上打出（须 release-bot App \`workflows:write\`）；本 PR 将 \`manifest/actions-bundle.yaml\` 与 nested pin 回填 **destin**，再经正常 destin→master Release 单向合入 master。回填分支 push 与开 PR 均走 App token（**非** \`GITHUB_TOKEN\`），以便 \`ci.yml\` 直接跑 workflow-lint。**PR 标题**与 commit subject 含 \`[skip actions-release]\`（squash subject **或** merge commit 的 PR 标题行），不会再打 tag。workflow-lint 绿后自动 squash 合入 destin，无需人工审批。
           EOF
           )"
               echo "Opened backfill PR for ${TAG} → ${DESTIN_BRANCH}"
+              pr_number="$(gh pr list --repo "$REPO" --head "$BRANCH" --base "$DESTIN_BRANCH" --state open --json number --jq '.[0].number // empty')"
+            fi
+            if [ -n "${pr_number:-}" ]; then
+              node tools/lib/fleet-auto-merge.mjs apply --repo "$REPO" --pr "$pr_number" --type bundle-backfill --soft-auto
+            else
+              echo "::warning::Backfill PR number missing; skip fleet auto-merge labels"
             fi
           else
             echo "No diff vs origin/${DESTIN_BRANCH}; skip PR"

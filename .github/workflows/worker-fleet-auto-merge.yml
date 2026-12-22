@@ -1,9 +1,10 @@
 name: Worker fleet auto-merge
 
-# fleet:ready bot PR → destin（dev_*）：verify 绿后 squash merge。
+# fleet bot PR → destin（dev_*）：门禁绿后 squash merge。
 # 不处理 Release PR（dev_* → master）；那条仍走 worker-release-auto-merge。
 #
-# Caller 须 needs verify，且仅 pull_request → dev_* + fleet 标签时调用。
+# Caller 须 needs 门禁（verify 或本仓 workflow-lint），且仅 pull_request → dev_* 时调用。
+# 合入条件：fleet:ready，或 catalog 命中 title+head（存量未打标回填/对齐 PR）。
 on:
   workflow_call:
     inputs:
@@ -42,6 +43,7 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_BOT_APP_ID || secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
 
       - name: Ensure GitHub CLI
@@ -76,6 +78,9 @@ jobs:
           mergeable="$(printf '%s' "$pr_json" | jq -r '.mergeable')"
           base="$(printf '%s' "$pr_json" | jq -r '.baseRefName')"
           head_oid="$(printf '%s' "$pr_json" | jq -r '.headRefOid')"
+          head_ref="$(printf '%s' "$pr_json" | jq -r '.headRefName')"
+          title="$(printf '%s' "$pr_json" | jq -r '.title')"
+          labels_csv="$(printf '%s' "$pr_json" | jq -r '[.labels[].name] | join(",")')"
           is_draft="$(printf '%s' "$pr_json" | jq -r '.isDraft')"
 
           if [ "$state" != "OPEN" ]; then
@@ -93,10 +98,70 @@ jobs:
               exit 1
               ;;
           esac
-          if ! printf '%s' "$pr_json" | jq -e '.labels[].name == "fleet:ready"' >/dev/null; then
-            echo "::notice::PR #${PR_NUMBER} missing fleet:ready; skip"
+
+          catalog_match() {
+            local catalog_json="$1"
+            printf '%s' "$catalog_json" | jq -r --arg t "$title" --arg h "$head_ref" --arg labels "$labels_csv" '
+              def label_ids: ($labels | split(",") | map(select(startswith("fleet:"))) | map(.[6:]));
+              .types[]
+              | select(.autoMerge == true)
+              | . as $type
+              | select(
+                  ((label_ids | index($type.id)) != null)
+                  or (
+                    (if $type.title then $t == $type.title
+                     elif $type.titlePrefix then ($t | startswith($type.titlePrefix))
+                     else true end)
+                    and (
+                      ($type.headPrefix | not)
+                      or ($h == "")
+                      or ($h | startswith($type.headPrefix))
+                      or ($h == $type.headPrefix)
+                    )
+                  )
+                )
+              | $type.id
+            ' | head -1
+          }
+
+          eligible=0
+          if printf '%s' "$pr_json" | jq -e '.labels[].name == "fleet:ready"' >/dev/null; then
+            eligible=1
+          else
+            catalog_json=""
+            catalog_b64="$(gh api repos/workers-world/worker-support-action/contents/fleet/auto-merge-catalog.json --jq .content 2>/dev/null || true)"
+            if [ -n "$catalog_b64" ]; then
+              catalog_json="$(printf '%s' "$catalog_b64" | tr -d '\n' | base64 -d 2>/dev/null || true)"
+            fi
+            matched=""
+            if [ -n "$catalog_json" ]; then
+              matched="$(catalog_match "$catalog_json" || true)"
+            fi
+            # SSOT 尚未含新类型时，仍按回填/对齐 title+head 放行（#406 等存量未打标 PR）
+            if [ -z "$matched" ]; then
+              case "$head_ref" in
+                chore/actions-bundle-*)
+                  case "$title" in
+                    "chore: actions bundle "*) matched="bundle-backfill" ;;
+                  esac
+                  ;;
+                chore/dev-align-nested-pins)
+                  case "$title" in
+                    "chore: align dev nested pins to "*) matched="dev-pin-align" ;;
+                  esac
+                  ;;
+              esac
+            fi
+            if [ -n "$matched" ]; then
+              echo "PR #${PR_NUMBER} catalog match type=${matched} (no fleet:ready)"
+              eligible=1
+            fi
+          fi
+          if [ "$eligible" != 1 ]; then
+            echo "::notice::PR #${PR_NUMBER} missing fleet:ready and catalog miss; skip"
             exit 0
           fi
+
           if [ "$head_oid" != "$EXPECTED_HEAD_SHA" ]; then
             echo "::error::PR #${PR_NUMBER} head 已变为 ${head_oid}（本 run 验证的是 ${EXPECTED_HEAD_SHA}），拒绝 merge"
             exit 1

@@ -104,6 +104,7 @@ export GH_TOKEN="$WORKFLOW_PUSH_GH_TOKEN"
 existing="$(gh pr list --repo "$REPO" --head "$ALIGN_BRANCH" --base "$DEV_BRANCH" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$existing" ]; then
   echo "Updated existing align PR #${existing} (${ALIGN_BRANCH} → ${DEV_BRANCH})"
+  pr_number="$existing"
 else
   gh pr create --repo "$REPO" \
     --base "$DEV_BRANCH" \
@@ -116,7 +117,7 @@ else
 - **Base branch**: \`${DEV_BRANCH}\`（dev；**不会**自动合入 \`master\`）
 - **Tracking**: ${ISSUE_REF}
 
-本 PR 由 [\`worker-dev-pin-align.yml\`](../blob/${DEV_BRANCH}/.github/workflows/worker-dev-pin-align.yml) 在检测到 dev 内层 \`@actions/v*\` 落后于最新 tag 时自动开/更新。
+本 PR 由 [\`worker-dev-pin-align.yml\`](../blob/${DEV_BRANCH}/.github/workflows/worker-dev-pin-align.yml) 在检测到 dev 内层 \`@actions/v*\` 落后于最新 tag 时自动开/更新。workflow-lint 绿后自动 squash 合入 destin，无需人工审批。
 
 ### 范围
 
@@ -134,4 +135,11 @@ else
 EOF
 )"
   echo "Opened dev align PR (${ALIGN_BRANCH} → ${DEV_BRANCH})"
+  pr_number="$(gh pr list --repo "$REPO" --head "$ALIGN_BRANCH" --base "$DEV_BRANCH" --state open --json number --jq '.[0].number // empty')"
+fi
+
+if [ -n "${pr_number:-}" ]; then
+  node "${ROOT}/tools/lib/fleet-auto-merge.mjs" apply --repo "$REPO" --pr "$pr_number" --type dev-pin-align --soft-auto
+else
+  echo "::warning::Align PR number missing; skip fleet auto-merge labels"
 fi

@@ -37,3 +37,12 @@ test("bundle backfill does not open the PR as github-actions[bot]", () => {
     /GH_TOKEN:\s*\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}/,
   );
 });
+
+test("bundle backfill applies fleet auto-merge after opening the PR", () => {
+  const phaseB = workflow.split("Phase B: backfill PR")[1] ?? "";
+  const applyIdx = phaseB.indexOf("fleet-auto-merge.mjs apply");
+  const createIdx = phaseB.indexOf("gh pr create");
+  assert.notEqual(applyIdx, -1, "Phase B must apply fleet auto-merge");
+  assert.ok(createIdx < applyIdx, "fleet auto-merge must run after gh pr create");
+  assert.match(phaseB, /--type bundle-backfill --soft-auto/);
+});
