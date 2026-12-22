@@ -81,6 +81,7 @@ export function matchFleetType(catalog, pr) {
  *   body?: string,
  *   gh: (args: string[]) => string,
  *   catalog?: FleetCatalog,
+ *   softAuto?: boolean,
  * }} opts
  */
 export function applyFleetAutoMerge(opts) {
@@ -117,6 +118,74 @@ export function applyFleetAutoMerge(opts) {
   }
 
   gh(["pr", "edit", String(opts.prNumber), "--repo", opts.repo, "--add-label", ready]);
-  gh(["pr", "merge", String(opts.prNumber), "--repo", opts.repo, "--auto", "--squash"]);
-  return { autoMerge: true, typeId: type.id };
+  try {
+    gh(["pr", "merge", String(opts.prNumber), "--repo", opts.repo, "--auto", "--squash"]);
+  } catch (err) {
+    if (opts.softAuto !== true) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`::warning::fleet --auto 未启用（仓可能未开 Allow auto-merge）: ${msg}`);
+    return { autoMerge: true, typeId: type.id, autoEnabled: false };
+  }
+  return { autoMerge: true, typeId: type.id, autoEnabled: true };
 }
+
+/** @param {string[]} argv */
+function argOf(argv, name) {
+  const i = argv.indexOf(name);
+  if (i < 0) return "";
+  return argv[i + 1] || "";
+}
+
+function ghCli(args) {
+  const r = spawnSync("gh", args, { encoding: "utf8" });
+  if (r.status !== 0) {
+    const err = String(r.stderr || r.stdout || "").trim();
+    throw new Error(err || `gh ${args.join(" ")} failed`);
+  }
+  return r.stdout;
+}
+
+function runCli(argv) {
+  const cmd = argv[0];
+  if (cmd === "apply") {
+    const repo = argOf(argv, "--repo");
+    const prNumber = Number(argOf(argv, "--pr"));
+    const typeId = argOf(argv, "--type");
+    if (!repo || !prNumber || !typeId) {
+      console.error("usage: fleet-auto-merge.mjs apply --repo owner/name --pr N --type ID [--soft-auto]");
+      process.exit(1);
+    }
+    let catalog = loadFleetCatalog((args) => ghCli(args));
+    if (!catalog.types.find((t) => t.id === typeId)) {
+      catalog = loadFallbackCatalog();
+    }
+    const result = applyFleetAutoMerge({
+      repo,
+      prNumber,
+      typeId,
+      gh: (args) => ghCli(args),
+      catalog,
+      softAuto: argv.includes("--soft-auto"),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
+  if (cmd === "match") {
+    const catalog = loadFallbackCatalog();
+    const hit = matchFleetType(catalog, {
+      title: argOf(argv, "--title"),
+      head: argOf(argv, "--head"),
+      labels: argOf(argv, "--labels")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    });
+    if (hit?.autoMerge === true) process.stdout.write(`${hit.id}\n`);
+    return;
+  }
+  console.error("usage: fleet-auto-merge.mjs apply|match");
+  process.exit(1);
+}
+
+const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isDirect) runCli(process.argv.slice(2));

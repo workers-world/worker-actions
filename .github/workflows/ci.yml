@@ -1,10 +1,11 @@
 name: CI
 
 # 公开仓 dogfood：fork PR 只跑无 secret 的 lint；禁止 uses:./ + secrets:inherit。
+# 同仓 destin bot PR（bundle 回填 / pin-align）在 lint 绿后由 fleet-auto-merge squash 合入。
 # 打 tag 由 release-actions-bundle.yml 在 push master 时单独触发。
 on:
   pull_request:
-    branches: ["master", "dev_00_02_00", "dev_00_03_00", "dev_00_04_00", "dev_00_05_00"]
+    branches: ["master", "dev_*"]
   push:
     branches: ["master"]
     paths:
@@ -30,3 +31,27 @@ jobs:
       zizmor_baseline_repository: workers-world/worker-actions
       # PR 上 github.workflow_ref 为 refs/pull/N/merge，无法解析 @ref；显式用 head commit
       zizmor_baseline_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  fleet-auto-merge:
+    needs: [workflow-lint]
+    if: |
+      github.event_name == 'pull_request' &&
+      startsWith(github.base_ref, 'dev_') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false &&
+      needs.workflow-lint.result == 'success' &&
+      (
+        contains(github.event.pull_request.labels.*.name, 'fleet:ready') ||
+        startsWith(github.head_ref, 'chore/actions-bundle-') ||
+        github.head_ref == 'chore/dev-align-nested-pins'
+      )
+    permissions: {}
+    uses: ./.github/workflows/worker-fleet-auto-merge.yml
+    secrets:
+      GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      RELEASE_BOT_APP_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+    with:
+      pr_number: ${{ format('{0}', github.event.pull_request.number) }}
+      head_sha: ${{ github.event.pull_request.head.sha }}
+      bot: app

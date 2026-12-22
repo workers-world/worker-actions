@@ -74,7 +74,7 @@ flowchart TB
 
 `worker-sync-default-dev-branch` 由业务仓 **独立** workflow 调用（与 `ci.yml` 无 `needs`）；verify 失败时仍可同步默认分支。
 
-> 本仓 `ci.yml` 当前仅保留 fork-safe 的 `workflow-lint`（无 secrets）；Release PR / auto-merge / notify 链只在业务仓经 `worker-ci` 挂载。本仓发版（dev → master）由人工开 PR，见 [actions-releases.md](./actions-releases.md)。
+> 本仓 `ci.yml` 对 fork PR 只跑无 secrets 的 `workflow-lint`；同仓 destin 回填/对齐 PR 在 lint 绿后由 `fleet-auto-merge` squash 合入。Release PR（dev → master）仍由人工开，见 [actions-releases.md](./actions-releases.md)。
 
 ---
 
@@ -357,7 +357,7 @@ sequenceDiagram
   Note over Rel: version 未 bump（tag 已存在）则 skip
   Rel->>GHR: push_tag_event
   GHR->>GHR: create_gh_release
-  Rel->>Master: open_pins_and_manifest_PR_skip_release
+  Rel->>Dev: open_pins_and_manifest_PR_skip_release_then_auto_merge
   Note over GHR,Consumers: tag create → worker-consumer-actions-bump（mok1 PR）；push tag → GHR
   Note over Consumers: 其余仓仍手工 bump
 ```
@@ -376,6 +376,7 @@ flowchart LR
   commit --> tag[git_tag_actions_v]
   tag --> pushTag[push_tag]
   pushTag --> backfillPr[open_pins_manifest_PR_to_dev]
+  backfillPr --> autoMerge[lint_green_squash_into_dev]
 ```
 
 触发：`push` → `master` 且 paths 含 `.github/workflows/**` 或 `.github/actions/**`；或 `workflow_dispatch`（可指定 `version`）。**squash subject**（首行）或 **merge commit 的 PR 标题行**含 `[skip actions-release]` 时跳过（全文/squash 正文里的历史 skip 不触发；见 #294）。
@@ -388,7 +389,7 @@ flowchart LR
 
 ### `worker-dev-pin-align.yml`
 
-dev（默认 `dev_*`）内层 nested pin 落后于最新 `actions/v*` 时，重写 Phase A 同款路径并开/更新 PR **base=dev**（WW-303 / #144）。触发：daily schedule、`push` → `dev_*`、annotated `actions/v*` tag `create`、`workflow_dispatch`（`dry_run`）。**不**自动合 master；若 `chore/actions-bundle-*` bundle 回填 PR 已开则 **跳过**（与 `release-actions-bundle` Phase B 去重）。与 consumer bump 独立。
+dev（默认 `dev_*`）内层 nested pin 落后于最新 `actions/v*` 时，重写 Phase A 同款路径并开/更新 PR **base=dev**（WW-303 / #144）。触发：daily schedule、`push` → `dev_*`、annotated `actions/v*` tag `create`、`workflow_dispatch`（`dry_run`）。lint 绿后 squash 合入 destin（fleet catalog `dev-pin-align`）；**不**自动合 master。若 `chore/actions-bundle-*` bundle 回填 PR 已开则 **跳过**（与 `release-actions-bundle` Phase B 去重）。与 consumer bump 独立。
 
 ---
 
