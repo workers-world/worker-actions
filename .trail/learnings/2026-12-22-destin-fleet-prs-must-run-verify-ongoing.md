@@ -20,7 +20,7 @@ touches:
 ## Decided
 - `worker-ci` skipped verify on `opened` when actor is `github-actions[bot]`. Fleet bump PRs then sat as Ready to merge with no checks. Bot PRs to `dev_*` with `fleet:ready` or head `chore/bump-*` / `bot/*` now run verify.
 - After verify green, `fleet-auto-merge` squash-merges only same-repo non-draft PRs that still have `fleet:ready`, with head SHA TOCTOU guard. Release `dev_*` → `master` stays on `release-auto-merge`.
-- New reusable workflow is pinned `@actions/v0.2.83` because older tags do not contain `worker-fleet-auto-merge.yml`. Consumers get it only after that tag exists and Gate P2 fans out.
+- Nested `uses:` on destin must match every other inner `@actions/v*` pin (latest published tag, currently `actions/v0.2.82`). `worker-fleet-auto-merge.yml` is new, so older tags do not contain it, but pre-writing the pending `actions/v0.2.83` pin on destin mixed versions and failed workflow-lint. `release-actions-bundle` Phase A rewrites all inner pins to the tag being published; consumers get the new workflow only after that tag exists and Gate P2 fans out.
 
 ## Tried and ruled out
 - Extending `release-auto-merge` to destin bump PRs: that job is merge-commit into master and requires head `dev_*`.
