@@ -120,11 +120,15 @@ jobs:
             printf '%s' "$1" | grep -qi 'Pull Request is still a draft'
           }
 
-          # 对 gh 子命令做 GraphQL 瞬时重试（TLS never-sent + 平台 5xx 风格）；stdout 写入最后一个成功/失败输出。
+          # 对 gh 子命令做 GraphQL 瞬时重试（TLS never-sent + 平台 5xx 风格）。
+          # 成功时只把 stdout 交给调用方（供 jq / --jq）；stderr 单独捕获。
+          # gh 2.105 在 CURSOR_AGENT 下会把 event-listen hint 打到 stderr，若 2>&1
+          # 会污染 `gh pr view --json`，jq 报 Invalid numeric literal。
+          # 失败分类看 stderr（gh 错误默认走 stderr）；stderr 为空时回落 stdout。
           # 返回：0 成功；2 草稿拒绝；1 其它失败（含重试耗尽）。
           run_gh_tls_retry() {
             local attempt=1
-            local out ec delay
+            local out err fail_out classify ec delay err_file
             GH_LAST_OUT=""
             while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
               delay="${BACKOFFS[$((attempt - 1))]:-0}"
@@ -132,34 +136,52 @@ jobs:
                 echo "GraphQL 瞬时错误重试：第 ${attempt}/${MAX_ATTEMPTS} 次前等待 ${delay}s…" >&2
                 sleep "$delay"
               fi
+              err_file="$(mktemp "${RUNNER_TEMP:-/tmp}/gh-retry-stderr.XXXXXX")"
               set +e
-              out="$("$@" 2>&1)"
+              out="$("$@" 2>"$err_file")"
               ec=$?
               set -e
-              GH_LAST_OUT="$out"
+              err="$(cat "$err_file")"
+              rm -f "$err_file"
+              classify="$err"
+              if [ -z "$classify" ]; then
+                classify="$out"
+              fi
+              fail_out="$err"
+              if [ -n "$out" ]; then
+                if [ -n "$fail_out" ]; then
+                  fail_out="${fail_out}"$'\n'"${out}"
+                else
+                  fail_out="$out"
+                fi
+              fi
+              GH_LAST_OUT="$fail_out"
+              if [ -n "$err" ]; then
+                printf '%s\n' "$err" >&2
+              fi
               if [ "$ec" -eq 0 ]; then
                 printf '%s\n' "$out"
                 return 0
               fi
-              if is_draft_refusal "$out"; then
-                printf '%s\n' "$out"
+              if is_draft_refusal "$classify" || is_draft_refusal "$fail_out"; then
+                printf '%s\n' "$fail_out"
                 return 2
               fi
-              if is_retryable_graphql "$out"; then
-                if is_tls_handshake "$out"; then
+              if is_retryable_graphql "$classify" || is_retryable_graphql "$fail_out"; then
+                if is_tls_handshake "$classify" || is_tls_handshake "$fail_out"; then
                   echo "::warning::gh TLS handshake timeout（attempt ${attempt}/${MAX_ATTEMPTS}）" >&2
                 else
                   echo "::warning::gh GraphQL platform transient（attempt ${attempt}/${MAX_ATTEMPTS}）" >&2
                 fi
                 if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
                   echo "::error::GraphQL 瞬时错误，已重试 $((MAX_ATTEMPTS - 1)) 次" >&2
-                  printf '%s\n' "$out"
+                  printf '%s\n' "$fail_out"
                   return 1
                 fi
                 attempt=$((attempt + 1))
                 continue
               fi
-              printf '%s\n' "$out"
+              printf '%s\n' "$fail_out"
               return "$ec"
             done
             return 1
