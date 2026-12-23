@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -162,4 +163,82 @@ test('worker-release-auto-merge.yml contracts: isDraft + TLS + platform + draft 
   assert.match(source, /BACKOFFS=\(0 5 15\)/);
   assert.match(source, /::notice::.*is draft/);
   assert.match(source, /already MERGED after GraphQL flake/);
+  assert.doesNotMatch(source, /out="\$\("\$@" 2>&1\)"/);
+  assert.match(source, /2>"\$err_file"/);
+});
+
+function extractRetryHelpers(source) {
+  const start = source.indexOf('          MAX_ATTEMPTS=3');
+  const end = source.indexOf('          set +e\n          pr_json=');
+  assert.ok(start >= 0 && end > start, 'merge YAML must contain retry helpers');
+  return source
+    .slice(start, end)
+    .split('\n')
+    .map((line) => line.replace(/^ {10}/, ''))
+    .join('\n');
+}
+
+function runRetry(helpers, fakeBin, extraEnv = {}) {
+  const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || '/tmp', 'gh-retry-'));
+  const ghPath = path.join(dir, 'gh');
+  fs.writeFileSync(ghPath, fakeBin, { mode: 0o755 });
+  const script = `
+set -euo pipefail
+${helpers}
+BACKOFFS=(0 0 0)
+set +e
+out="$(run_gh_tls_retry gh pr view 1 --json state)"
+ec=$?
+set -e
+printf 'EC=%s\\n' "$ec"
+printf 'OUT=%s\\n' "$out"
+`;
+  const result = spawnSync('bash', ['-c', script], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, ...extraEnv },
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+test('run_gh_tls_retry: success keeps stdout JSON when gh 2.105 writes hint on stderr', () => {
+  const helpers = extractRetryHelpers(fs.readFileSync(mergeYml, 'utf8'));
+  const fakeBin = `#!/usr/bin/env bash
+echo '{"state":"OPEN"}'
+echo 'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:' >&2
+exit 0
+`;
+  const result = runRetry(helpers, fakeBin, { CURSOR_AGENT: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^EC=0$/m);
+  const outLine = result.stdout.split('\n').find((line) => line.startsWith('OUT='));
+  assert.equal(outLine, 'OUT={"state":"OPEN"}');
+  assert.doesNotMatch(outLine, /hint:/);
+  const parsed = JSON.parse(outLine.slice(4));
+  assert.equal(parsed.state, 'OPEN');
+});
+
+test('run_gh_tls_retry: TLS on stderr is still retryable after splitting streams', () => {
+  const helpers = extractRetryHelpers(fs.readFileSync(mergeYml, 'utf8'));
+  const fakeBin = `#!/usr/bin/env bash
+echo 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout' >&2
+exit 1
+`;
+  const result = runRetry(helpers, fakeBin);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^EC=1$/m);
+  assert.match(result.stderr, /TLS handshake timeout/);
+  assert.match(result.stderr, /已重试 2 次/);
+});
+
+test('run_gh_tls_retry: draft refusal on stderr still returns 2', () => {
+  const helpers = extractRetryHelpers(fs.readFileSync(mergeYml, 'utf8'));
+  const fakeBin = `#!/usr/bin/env bash
+echo 'GraphQL: Pull Request is still a draft (mergePullRequest)' >&2
+exit 1
+`;
+  const result = runRetry(helpers, fakeBin);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^EC=2$/m);
+  assert.match(result.stdout, /Pull Request is still a draft/);
 });

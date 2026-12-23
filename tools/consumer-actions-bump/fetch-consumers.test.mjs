@@ -69,3 +69,34 @@ test("resolveConsumerMatrix: API path uses fetch", async () => {
   assert.equal(resolved.mode, "api");
   assert.deepEqual(resolved.consumers, [{ repo: "workers-world/foo", short_name: "foo" }]);
 });
+
+test("resolveConsumerMatrix: refresh scans before GET", async () => {
+  const seen = [];
+  const body = JSON.stringify({ consumers: [{ repo: "workers-world/foo" }] });
+  const resolved = await resolveConsumerMatrix({
+    token: "test-token",
+    apiBase: "https://example.test",
+    dep: "framework_sdk_worker",
+    status: "upgradable",
+    refresh: true,
+    fetchImpl: async (url, init) => {
+      seen.push({ url: String(url), method: init?.method ?? "GET" });
+      if (String(url).includes("/v1/consumers/scan")) {
+        assert.equal(init.method, "POST");
+        assert.match(String(url), /\/v1\/consumers\/scan\?dep=framework_sdk_worker$/);
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      assert.match(
+        String(url),
+        /\/v1\/consumers\?dep=framework_sdk_worker&status=upgradable$/,
+      );
+      return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  assert.deepEqual(seen.map((row) => row.method), ["POST", "GET"]);
+  assert.equal(resolved.mode, "api");
+  assert.deepEqual(resolved.consumers, [{ repo: "workers-world/foo", short_name: "foo" }]);
+});
