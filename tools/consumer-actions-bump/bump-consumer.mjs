@@ -65,6 +65,55 @@ function run(cmd, args, opts = {}) {
   return (r.stdout || "").trim();
 }
 
+export const GIT_PUSH_MAX_ATTEMPTS = 3;
+
+/** GitHub git 远端瞬时 5xx / hang-up；auth 与 non-fast-forward 不重试。 */
+export function isRetryableGitPushError(text) {
+  const s = String(text ?? "");
+  // git 几乎所有 push 拒绝都会带 failed to push some refs，不能单独当永久失败。
+  if (
+    /authentication failed|permission denied|\b401\b|\b403\b|non-fast-forward|protected branch/i.test(
+      s,
+    )
+  ) {
+    return false;
+  }
+  return /Internal Server Error|HTTP 50[023]|returned error: 50[023]|remote end hung up|502 Bad Gateway|503 Service/i.test(
+    s,
+  );
+}
+
+export function gitPushBackoffMs(attemptIndex) {
+  return [1000, 2000, 4000][attemptIndex] ?? 4000;
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * @param {() => string} pushFn
+ * @param {{ maxAttempts?: number, sleep?: (ms: number) => void }} [opts]
+ */
+export function retryGitPush(pushFn, opts = {}) {
+  const maxAttempts = opts.maxAttempts ?? GIT_PUSH_MAX_ATTEMPTS;
+  const sleep = opts.sleep ?? sleepSync;
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return pushFn();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!isRetryableGitPushError(msg) || attempt >= maxAttempts) {
+        throw err;
+      }
+      sleep(gitPushBackoffMs(attempt - 1));
+    }
+  }
+  throw lastErr;
+}
+
 function ghJson(args) {
   const out = run("gh", ["api", ...args]);
   return JSON.parse(out || "null");
@@ -476,10 +525,12 @@ export async function bumpConsumerRepo(repo, tagName, options = {}) {
     const pushUrl = buildAuthenticatedRepoUrl(repo, ghToken);
     const remoteHeadSha = resolveRemoteHeadSha(pushUrl, headBranch, gitSecrets);
     const pushLeaseFlags = buildBotHeadPushLeaseFlags(headBranch, remoteHeadSha);
-    run(
-      "git",
-      ["-C", tmp, "push", ...pushLeaseFlags, pushUrl, `${headBranch}:${headBranch}`],
-      { secretsToRedact: gitSecrets },
+    retryGitPush(() =>
+      run(
+        "git",
+        ["-C", tmp, "push", ...pushLeaseFlags, pushUrl, `${headBranch}:${headBranch}`],
+        { secretsToRedact: gitSecrets },
+      ),
     );
 
     const prTitle = `${PR_TITLE_PREFIX}${tagName}`;
