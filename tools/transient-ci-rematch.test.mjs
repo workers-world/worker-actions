@@ -324,6 +324,8 @@ test('ci-transient-rematch dogfood is a thin workflow_run caller', () => {
   assert.match(wf, /uses:\s*\$\/\.github\/workflows\/worker-ci-workflow-run-rematch\.yml/);
   assert.match(wf, /actions_bundle_ref:\s*\$\{\{\s*github\.sha\s*\}\}/);
   assert.match(wf, /Dev-track actions pin align/);
+  assert.match(wf, /["']chore\/\*\*["']/);
+  assert.match(wf, /["']bot\/\*\*["']/);
   assert.match(wf, /WORKFLOW_EVENT|workflow_event:/);
   assert.doesNotMatch(wf, /Checkout worker-actions tools/);
   assert.doesNotMatch(wf, /evaluateTransientRematch/);
@@ -370,6 +372,9 @@ test('consumer ci-transient-rematch template is a thin reusable caller', () => {
     /uses:\s*workers-world\/worker-actions\/\.github\/workflows\/worker-ci-workflow-run-rematch\.yml@actions\/v/,
   );
   assert.match(wf, /workflow_run:/);
+  assert.match(wf, /GENERATED COPY — DO NOT EDIT LOGIC/);
+  assert.match(wf, /["']chore\/\*\*["']/);
+  assert.match(wf, /["']bot\/\*\*["']/);
   assert.doesNotMatch(wf, /Checkout worker-actions tools/);
   assert.doesNotMatch(wf, /evaluateTransientRematch/);
 });

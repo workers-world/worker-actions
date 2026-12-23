@@ -1,3 +1,7 @@
+# GENERATED COPY — DO NOT EDIT LOGIC
+# Canonical: workers-world/worker-actions/templates/ci-release-pr.yml
+# 本文件是模板副本，CI bundle 同步会整文件覆盖。改逻辑请改 canonical，发版后再 sync。
+# 允许：只改 uses: …@actions/vX.Y.Z 与文件头 bundle 版本。禁止改 jobs / permissions / 触发器。
 # Release PR CI 模板（复制到 Worker 根目录 .github/workflows/ci.yml）
 # 说明见 docs/release-pr-ci.md；编排：worker-ci.yml
 # workers-world actions bundle: actions/v0.2.13（禁止 @master，见 docs/actions-releases.md）

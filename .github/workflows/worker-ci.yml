@@ -219,6 +219,36 @@ jobs:
       zizmor_baseline_repository: workers-world/worker-actions
       zizmor_baseline_ref: actions/v0.2.34
 
+  # 消费仓三份生成副本：只许 pin/注释，或整文件对齐已发布模板。改 branches/jobs 会红。
+  generated-copy-guard:
+    if: |
+      github.event_name == 'pull_request' &&
+      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.86
+        with:
+          fetch-depth: 0
+          persist-credentials: "false"
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.86
+        with:
+          repository: workers-world/worker-actions
+          ref: ${{ job.workflow_sha }}
+          path: .ww-gha
+          fetch-depth: 1
+          persist-credentials: "false"
+      - name: Reject logic edits to generated workflow copies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          node .ww-gha/tools/check-generated-workflow-copies.mjs --base "$BASE_SHA" --repo-root "$GITHUB_WORKSPACE"
+
   verify:
     needs: [pure-destin-gate, push-admission]
     # push：仅 sync-lock（非 bot）+ 可选 verify_on_push；PR：全量门禁
@@ -386,7 +416,7 @@ jobs:
       actions_bundle_ref: actions/v0.2.39
 
   release-auto-merge:
-    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate]
+    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, generated-copy-guard]
     if: |
       always() &&
       needs.pure-destin-gate.outputs.release_track == 'true' &&
@@ -397,6 +427,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       (inputs.require_non_draft_pr != true || github.event.pull_request.draft == false) &&
       needs.verify.result == 'success' &&
+      needs.generated-copy-guard.result == 'success' &&
       (needs.qodana.result == 'success' || needs.qodana.result == 'skipped') &&
       (needs.builds-correctness-gate.result == 'success' || needs.builds-correctness-gate.result == 'skipped')
     # merge 凭证走 PAT（GHA_TOKEN）或 App（bot=app）；勿给 GITHUB_TOKEN 写权限
@@ -413,7 +444,7 @@ jobs:
       bot: ${{ inputs.bot }}
 
   fleet-auto-merge:
-    needs: [pure-destin-gate, verify]
+    needs: [pure-destin-gate, verify, generated-copy-guard]
     if: |
       always() &&
       github.event_name == 'pull_request' &&
@@ -422,6 +453,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.draft == false &&
       needs.verify.result == 'success' &&
+      needs.generated-copy-guard.result == 'success' &&
       (
         contains(github.event.pull_request.labels.*.name, 'fleet:ready') ||
         startsWith(github.head_ref, 'chore/bump-') ||

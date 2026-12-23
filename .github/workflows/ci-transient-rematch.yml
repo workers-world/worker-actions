@@ -15,6 +15,8 @@ on:
       - dev_00_03_00
       - "dev_*"
       - "cursor/**"
+      - "chore/**"
+      - "bot/**"
 
 permissions: {}
 
