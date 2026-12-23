@@ -21,7 +21,7 @@ name: Worker CI
 #     issues: write
 #     actions: write   # nested qodana（PR 限频 cache）
 #     checks: read     # nested notify-blocked
-#   uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@actions/v0.2.85
+#   uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@actions/v0.2.86
 #   secrets: inherit   # 或显式映射 workflow_call.secrets 全集（zizmor secrets-inherit / medium）
 #   with:
 #     sync_packages_lock: true
@@ -191,13 +191,13 @@ jobs:
     outputs:
       skip_packages_jobs: ${{ steps.admit.outputs.skip_packages_jobs }}
     steps:
-      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.85
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.86
         with:
           fetch-depth: 0
           persist-credentials: "false"
       - name: Classify push diff (noise vs packages jobs)
         id: admit
-        uses: workers-world/worker-actions/.github/actions/push-ci-admission@actions/v0.2.85
+        uses: workers-world/worker-actions/.github/actions/push-ci-admission@actions/v0.2.86
 
   # workflow-lint：仅 PR；push 不跑。拿不到路径时 PR 上跑一次（避免 paths-filter 再花 1 分钟）。
   workflow-lint:
@@ -213,7 +213,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: workers-world/worker-actions/.github/workflows/worker-workflow-lint.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-workflow-lint.yml@actions/v0.2.86
     with:
       runner: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
       zizmor_baseline_repository: workers-world/worker-actions
@@ -262,7 +262,7 @@ jobs:
       contents: write
       packages: read
       actions: write
-    uses: workers-world/worker-actions/.github/workflows/worker-verify.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-verify.yml@actions/v0.2.86
     # 最小 secret 集：GHA_TOKEN 读 Packages；RELEASE_BOT_* 仅 bot=app 时由 sync-lock 消费
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
@@ -294,7 +294,7 @@ jobs:
       checks: read
       contents: read
     steps:
-      - uses: workers-world/worker-actions/.github/actions/builds-correctness-gate@actions/v0.2.85
+      - uses: workers-world/worker-actions/.github/actions/builds-correctness-gate@actions/v0.2.86
         with:
           head_sha: ${{ github.event.pull_request.head.sha }}
           check_context: ${{ inputs.builds_check_context }}
@@ -346,7 +346,7 @@ jobs:
       issues: write
       # nested worker-qodana-scan 需 actions: write（qodana-scan-gate PR 限频 cache）
       actions: write
-    uses: workers-world/worker-actions/.github/workflows/worker-qodana-scan.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-qodana-scan.yml@actions/v0.2.86
     # 最小 secret 集：qodana 只需 QODANA_TOKEN（Org 未配置时为空，由 gate skip，不报错）
     secrets:
       QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
@@ -373,7 +373,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: workers-world/worker-actions/.github/workflows/ai-pr-review.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/ai-pr-review.yml@actions/v0.2.86
     secrets:
       AI_REVIEW_LLM_TOKEN: ${{ secrets.AI_REVIEW_LLM_TOKEN }}
       AI_REVIEW_LLM_URL: ${{ secrets.AI_REVIEW_LLM_URL }}
@@ -401,7 +401,7 @@ jobs:
       (needs.builds-correctness-gate.result == 'success' || needs.builds-correctness-gate.result == 'skipped')
     # merge 凭证走 PAT（GHA_TOKEN）或 App（bot=app）；勿给 GITHUB_TOKEN 写权限
     permissions: {}
-    uses: workers-world/worker-actions/.github/workflows/worker-release-auto-merge.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-release-auto-merge.yml@actions/v0.2.86
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -428,7 +428,7 @@ jobs:
         startsWith(github.head_ref, 'bot/')
       )
     permissions: {}
-    uses: workers-world/worker-actions/.github/workflows/worker-fleet-auto-merge.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-fleet-auto-merge.yml@actions/v0.2.86
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -455,7 +455,7 @@ jobs:
       )
     permissions:
       pull-requests: write
-    uses: workers-world/worker-actions/.github/workflows/worker-ci-failure-comment.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-failure-comment.yml@actions/v0.2.86
     with:
       pr_number: ${{ format('{0}', github.event.pull_request.number) }}
       head_ref: ${{ github.head_ref }}
@@ -549,7 +549,7 @@ jobs:
           (needs.builds-correctness-gate.result == 'success' || needs.builds-correctness-gate.result == 'skipped')
         )
       )
-    uses: workers-world/worker-actions/.github/workflows/worker-notify-release-pr-blocked.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-notify-release-pr-blocked.yml@actions/v0.2.86
     # 最小 secret 集：发信走 NOTIFY_*；GHA_TOKEN 跨仓拉取 annotation helper（公开仓可空）
     secrets:
       NOTIFY_GHA_TOKEN: ${{ secrets.NOTIFY_GHA_TOKEN }}
