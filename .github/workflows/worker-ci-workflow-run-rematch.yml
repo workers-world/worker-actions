@@ -91,7 +91,7 @@ jobs:
       # path: .ww-gha — 勿把 worker-actions 检到 workspace 根，否则 git remote
       # 变成 workers-world/worker-actions，gh run view / rerun 会 404。
       - name: Checkout worker-actions tools
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.86
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.87
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref != '' && inputs.actions_bundle_ref || job.workflow_sha }}
