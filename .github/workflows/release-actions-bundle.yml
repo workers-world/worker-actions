@@ -147,7 +147,7 @@ jobs:
             git push "$@"
           }
 
-          # Tag 树须含 workflow/action/template 全部 nested @actions/v* 对齐，否则 caller pin 新 tag 仍解析到旧 leaf。
+          # Tag 树须含 workflow/action/template 全部 nested pin 对齐到本 tag（@actions/v* 与 worker-actions @SHA），否则 caller pin 新 tag 仍解析到旧 leaf。
           # 含 .github/workflows 的 commit/tag push 须 release-bot App（workflows:write），禁止仅 GHA_TOKEN。
           source tools/actions-bundle/nested-pins-lib.sh
 

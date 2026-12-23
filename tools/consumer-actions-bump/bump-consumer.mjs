@@ -424,7 +424,7 @@ export async function bumpConsumerRepo(repo, tagName, options = {}) {
       const bumpPrs = listOpenBumpPrs();
       closeForeignHeadBumpPrs(bumpPrs);
       closeSupersededCanonicalBumpPrs(listOpenBumpPrs());
-      const msg = `No worker-actions @actions/v* pins under .github/workflows in ${repo}`;
+      const msg = `No worker-actions @actions/v* or @<40-hex SHA> pins under .github/workflows in ${repo}`;
       notice(msg);
       appendSummary([`### ${repo}`, "", msg]);
       return { status: "noop", defaultBranch };

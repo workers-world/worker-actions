@@ -314,7 +314,7 @@ jobs:
       github.event.deleted != true
     # PAT 建 PR（GHA_TOKEN）；勿给 GITHUB_TOKEN 写权限
     permissions: {}
-    uses: workers-world/worker-actions/.github/workflows/worker-ensure-release-pr.yml@01037a09b7550b4a82721f838d1e99bf0580ed04
+    uses: workers-world/worker-actions/.github/workflows/worker-ensure-release-pr.yml@actions/v0.2.86
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
       RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -500,8 +500,7 @@ jobs:
       actions: write
       checks: read
       contents: read
-    # d696685 = rematch ensure_result + merge_result（SHA pin 至下一 actions/v0.2.x tag）
-    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@d6966852ff39f3be86faf16d2710d5e359301814
+    uses: workers-world/worker-actions/.github/workflows/worker-ci-transient-rematch.yml@actions/v0.2.86
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
     with:
@@ -512,7 +511,7 @@ jobs:
       builds_gate_result: ${{ needs.builds-correctness-gate.result }}
       merge_result: ${{ needs.release-auto-merge.result }}
       ensure_result: ${{ needs.ensure-release-pr.result }}
-      actions_bundle_ref: 01037a09b7550b4a82721f838d1e99bf0580ed04
+      actions_bundle_ref: actions/v0.2.86
 
   notify-blocked:
     needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, release-auto-merge]

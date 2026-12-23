@@ -5,9 +5,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** @type {RegExp} */
+/**
+ * Outer consumer pins: published `@actions/v*`, a historical planning branch,
+ * or a 40-char commit SHA left by temporary SHA-pin repairs.
+ * SHA pins must rewrite to the target tag; otherwise fanout is a no-op and
+ * consumers stay off the published bundle.
+ * @type {RegExp}
+ */
 export const WORKFLOW_OUTER_PIN_RE =
-  /(workers-world\/worker-actions\/[^\s'"#]+@)(?:actions\/v\d+\.\d+\.\d+|cursor\/planning-release-reusable-352a)/g;
+  /(workers-world\/worker-actions\/[^\s'"#]+@)(?:actions\/v\d+\.\d+\.\d+|cursor\/planning-release-reusable-352a|[0-9a-f]{40})/g;
 
 /**
  * @param {string} content

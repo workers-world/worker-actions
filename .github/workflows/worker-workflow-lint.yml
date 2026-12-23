@@ -10,7 +10,7 @@ name: Worker workflow lint
 #      合并后 --config 注入；--min-severity medium 起判；composite 内行内 ignore）
 #   4. JSON / YAML 解析：.opencodereview/rule.json、manifest/actions-bundle.yaml
 #   5. Pin 检查：uses: 禁止 @master / @main / @HEAD
-#   6. 内层 pin 一致性：@actions/vX.Y.Z 全仓同版本，且须为最新 tag 或 package.json 待发 tag
+#   6. 内层 pin 一致性：禁止 worker-actions @<commit SHA>；@actions/vX.Y.Z 全仓同版本，且须为最新 tag 或 package.json 待发 tag
 #   7. manifest 格式：current 须为 actions/vX.Y.Z；若 tag 已存在则 sha 须等于 peel（#205；tag 未 push 时 skip）
 #   8. 卫生检查：CRLF / 尾随空白 / 合并冲突标记 <<<<<<<
 #   9. 凭据泄露扫描：ghp_ / sk- / cf- / -----BEGIN ... PRIVATE KEY-----
@@ -71,8 +71,8 @@ jobs:
       # actions/cache save（actionlint / zizmor venv）
       actions: write
     steps:
-      # workflow_call 内 ./ composite 解析到 caller 仓；dogfood 用本 PR commit SHA（tag 未打出前）
-      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@44bf242b6ad9c2b4f4c6d59280d8229e3ab3ee9b
+      # workflow_call 内 ./ composite 解析到 caller 仓；须全路径 + 与本 bundle 同版本 tag
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.86
         with:
           fetch-depth: 0  # manifest tag 一致性需要 git tag
           fetch-tags: "true"  # 内层 pin 一致性读 actions/v* tag，避免 step 内 git fetch --tags
@@ -398,6 +398,14 @@ jobs:
           # 防「外层已升、内层仍旧」：bundle 内所有跨仓自引用（leaf workflow / composite / 模板示例）
           # 必须指向同一 actions/vX.Y.Z；且须等于最新 tag 或 package.json version 待发 tag
           # （版本权威 = package.json，对齐 SDK；见 release-actions-bundle / docs/actions-releases.md）
+          sha_pins="$(grep -rhoE 'workers-world/worker-actions/[^[:space:]@]+@[0-9a-f]{40}' \
+            .github/workflows .github/actions templates docs/templates \
+            --include='*.yml' --include='*.yaml' 2>/dev/null | sort -u || true)"
+          if [ -n "${sha_pins}" ]; then
+            echo "::error::内层 worker-actions pin 不得使用 commit SHA，须 @actions/vX.Y.Z："
+            printf '%s\n' "${sha_pins}" | sed 's/^/  /'
+            exit 1
+          fi
           versions="$(grep -rhoE '@actions/v[0-9]+\.[0-9]+\.[0-9]+' \
             .github/workflows .github/actions templates docs/templates \
             --include='*.yml' --include='*.yaml' 2>/dev/null | sort -u || true)"

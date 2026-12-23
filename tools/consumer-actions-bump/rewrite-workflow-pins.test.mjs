@@ -53,6 +53,31 @@ test("does not rewrite non worker-actions uses", () => {
   assert.equal(replacements, 0);
 });
 
+test("rewrites 40-char SHA outer pins to the target tag", () => {
+  const sha = "b5e39e64f9f2fc3920cf5b9e0c76900364d177cc";
+  const yaml =
+    `uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@${sha}\n` +
+    "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n";
+  const { content, replacements } = rewriteWorkflowPinContent(
+    yaml,
+    "actions/v0.2.86",
+  );
+  assert.equal(replacements, 1);
+  assert.match(
+    content,
+    /worker-ci\.yml@actions\/v0\.2\.86/,
+  );
+  assert.doesNotMatch(content, new RegExp(sha));
+  assert.match(content, /actions\/checkout@11d5960a326750d5838078e36cf38b85af677262/);
+});
+
+test("does not rewrite short SHA outer pins", () => {
+  const yaml =
+    "uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@b5e39e6\n";
+  const { replacements } = rewriteWorkflowPinContent(yaml, "actions/v0.2.86");
+  assert.equal(replacements, 0);
+});
+
 test("rewriteWorkflowPinTree only touches .github/workflows", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pin-tree-"));
   const wf = path.join(root, ".github", "workflows");

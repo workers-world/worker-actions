@@ -243,7 +243,7 @@ test('worker-ci rematch job pins actions_bundle_ref to tag/SHA with rematch modu
 test('worker-ci ensure-release-pr pin resolves ensure workflow with compare retry', () => {
   const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
   const m = wf.match(
-    /worker-ensure-release-pr\.yml@(actions\/v[\d.]+|[0-9a-f]{40})/,
+    /worker-ensure-release-pr\.yml@(actions\/v[\d.]+)/,
   );
   assert.ok(m, 'expected ensure-release-pr pin');
   const pin = m[1];
