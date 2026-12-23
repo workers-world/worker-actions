@@ -82,6 +82,17 @@ test("maxOuterWorkflowPinTag finds highest outer pin on default branch workflows
   assert.equal(maxOuterWorkflowPinTag(wf), "actions/v0.2.41");
 });
 
+test("maxOuterWorkflowPinTag ignores SHA-only outer pins", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "outer-pin-sha-"));
+  const wf = path.join(root, ".github", "workflows");
+  fs.mkdirSync(wf, { recursive: true });
+  fs.writeFileSync(
+    path.join(wf, "ci.yml"),
+    "uses: workers-world/worker-actions/.github/workflows/worker-ci.yml@b5e39e64f9f2fc3920cf5b9e0c76900364d177cc\n",
+  );
+  assert.equal(maxOuterWorkflowPinTag(wf), null);
+});
+
 test("assertActionsPinBumpLeavesManifestsUnchanged: rejects package.json drift", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-guard-"));
   const pkgPath = path.join(root, "package.json");

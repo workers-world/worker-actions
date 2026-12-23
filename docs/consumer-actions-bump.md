@@ -25,7 +25,7 @@ mok1 官方 CI 转绿是 **deploy-tracker `SdkReleaseWorkflow` 06-mok1-canary** 
 
 | Gate | 位置 | PASS | FAIL |
 |------|------|------|------|
-| **P1 — tag 树 nested pin** | `prepare`：sparse checkout 目标 tag 树 → `verify-tag-nested-pins.mjs` | tag 树下 `.github/actions`、`.github/workflows`、`templates`、`docs/templates` 内全部 `@actions/v*` 均等于目标 tag（与 `release-actions-bundle` / workflow-lint 一致） | **拒绝 fanout**（prepare job 失败，不生成 matrix） |
+| **P1 — tag 树 nested pin** | `prepare`：sparse checkout 目标 tag 树 → `verify-tag-nested-pins.mjs` | tag 树下 `.github/actions`、`.github/workflows`、`templates`、`docs/templates` 内全部 `@actions/v*` 均等于目标 tag，且 **没有** `workers-world/worker-actions/...@<40-hex SHA>`（与 `release-actions-bundle` / workflow-lint 一致） | **拒绝 fanout**（prepare job 失败，不生成 matrix） |
 | **P2 — consumer pin PR** | `bump-consumer.mjs` 在 open/update 后 | `gh pr merge --auto --squash` + label **`fleet:ready`** + PR 正文说明 Phase 2 auto-merge | 见下表 **disposition** |
 
 **Disposition（bot 关 PR / 标签，供 Reviews 替代「整类 skip」）：**
@@ -70,7 +70,7 @@ API 返回 **0** 个仓时 workflow **失败**，并提示检查 Phase 2 `dep=wo
 ## 改写范围
 
 - **仅**消费者仓 `.github/workflows/**` 内文件。
-- **仅**外层 pin：`workers-world/worker-actions/...@actions/v*`（semver）。
+- **仅**外层 pin：`workers-world/worker-actions/...@actions/v*`（semver），以及临时留下的 `@<40-hex SHA>`（改写成目标 tag）。
 - 同仓多版本 pin **一律**升到新 tag。
 - **不**改 composite / action 内 nested pin；**不**改 `package.json` / lock（`bump-consumer.mjs` 在 commit 前 hard-fail 若 manifest 漂移；仍走现有 sync-lock heal）。
 

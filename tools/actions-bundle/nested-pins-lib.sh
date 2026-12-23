@@ -8,24 +8,40 @@ rewrite_nested_pins() {
   local globs=("$@")
   local changed=0
   while IFS= read -r -d '' f; do
+    local file_changed=0
     if grep -qE '@actions/v[0-9]+\.[0-9]+\.[0-9]+' "$f"; then
       sed -i -E "s|@actions/v[0-9]+\.[0-9]+\.[0-9]+|@${target_tag}|g" "$f"
+      file_changed=1
+    fi
+    # Inner SHA pins are not rewritten by the tag regex; they must become the
+    # published tag before tagging or Gate P1 / consumers keep running old leaves.
+    if grep -qE 'workers-world/worker-actions/[^[:space:]@]+@[0-9a-f]{40}' "$f"; then
+      sed -i -E "s|(workers-world/worker-actions/[^[:space:]@]+@)[0-9a-f]{40}|\\1${target_tag}|g" "$f"
+      file_changed=1
+    fi
+    if [ "$file_changed" = 1 ]; then
       changed=1
     fi
   done < <(
     find "${globs[@]}" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null || true
   )
   if [ "$changed" = 1 ]; then
-    echo "Rewrote nested @actions/v* pins → @${target_tag} under: ${globs[*]}"
+    echo "Rewrote nested @actions/v* and worker-actions SHA pins → @${target_tag} under: ${globs[*]}"
   else
-    echo "No @actions/v* pins to rewrite under: ${globs[*]}"
+    echo "No nested pins to rewrite under: ${globs[*]}"
   fi
 }
 
 collect_inner_pin_versions() {
-  grep -rhoE '@actions/v[0-9]+\.[0-9]+\.[0-9]+' \
-    "${BUNDLE_PIN_GLOBS[@]}" \
-    --include='*.yml' --include='*.yaml' 2>/dev/null | sort -u || true
+  {
+    grep -rhoE '@actions/v[0-9]+\.[0-9]+\.[0-9]+' \
+      "${BUNDLE_PIN_GLOBS[@]}" \
+      --include='*.yml' --include='*.yaml' 2>/dev/null || true
+    grep -rhoE 'workers-world/worker-actions/[^[:space:]@]+@[0-9a-f]{40}' \
+      "${BUNDLE_PIN_GLOBS[@]}" \
+      --include='*.yml' --include='*.yaml' 2>/dev/null \
+      | sed -E 's/.*@([0-9a-f]{40})$/@\1/' || true
+  } | sort -u
 }
 
 # Latest actions/v* tag on origin (authoritative). Falls back to local tags.

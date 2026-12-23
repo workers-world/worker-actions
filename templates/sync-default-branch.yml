@@ -1,3 +1,7 @@
+# GENERATED COPY — DO NOT EDIT LOGIC
+# Canonical: workers-world/worker-actions/templates/sync-default-branch.yml
+# 本文件是模板副本，CI bundle 同步会整文件覆盖。改逻辑请改 canonical，发版后再 sync。
+# 允许：只改 uses: …@actions/vX.Y.Z 与文件头 bundle 版本。禁止改 jobs / permissions / 触发器。
 # 独立 workflow：复制到 Worker 根目录 .github/workflows/sync-default-branch.yml
 # 与 ci.yml 解耦，CI 失败不影响默认分支同步。说明见 docs/release-pr-ci.md
 # workers-world actions bundle: actions/v0.2.13（禁止 @master）
@@ -22,7 +26,7 @@ jobs:
       github.event.repository.default_branch != github.ref_name
     # 显式收紧 GITHUB_TOKEN（勿 contents: write）；PATCH default_branch 走 PAT
     permissions: {}
-    uses: workers-world/worker-actions/.github/workflows/worker-sync-default-dev-branch.yml@actions/v0.2.85
+    uses: workers-world/worker-actions/.github/workflows/worker-sync-default-dev-branch.yml@actions/v0.2.86
     secrets:
       GHA_TOKEN: ${{ secrets.GHA_TOKEN }}
       DEFAULT_BRANCH_BOT_PRIVATE_KEY: ${{ secrets.DEFAULT_BRANCH_BOT_PRIVATE_KEY }}

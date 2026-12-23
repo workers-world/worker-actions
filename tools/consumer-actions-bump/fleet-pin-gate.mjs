@@ -96,7 +96,7 @@ export function buildPhase2PrBody({ tagName, fileRelPaths, totalReplacements }) 
   return `## Worker-actions pin bump
 
 - **Tag**: \`${tagName}\`
-- **Scope**: \`.github/workflows/**\` outer \`workers-world/worker-actions/...@actions/v*\` only
+- **Scope**: \`.github/workflows/**\` outer \`workers-world/worker-actions/...@actions/v*\` and \`@<40-hex SHA>\` (SHA pins rewrite to the target tag)
 - **Files**: ${files || "—"}
 - **Replacements**: ${totalReplacements}
 

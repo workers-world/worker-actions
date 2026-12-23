@@ -17,9 +17,13 @@ export const TAG_PIN_SCAN_ROOTS = [
 /** @type {RegExp} */
 export const NESTED_ACTIONS_PIN_RE = /@actions\/v(\d+)\.\d+\.\d+/g;
 
+/** Nested `uses:` of this bundle pinned to a 40-char commit SHA (not a tag). */
+export const NESTED_WORKER_ACTIONS_SHA_PIN_RE =
+  /workers-world\/worker-actions\/[^\s'"#]+@([0-9a-f]{40})/g;
+
 /**
  * @param {string} root repo root (tag tree checkout)
- * @returns {string[]} unique pins like @actions/v1.2.3
+ * @returns {string[]} unique pins like @actions/v1.2.3 or @<40-hex SHA>
  */
 export function collectNestedPinVersions(root) {
   /** @type {Set<string>} */
@@ -38,6 +42,11 @@ export function collectNestedPinVersions(root) {
       const text = fs.readFileSync(full, "utf8");
       for (const m of text.matchAll(/@actions\/v\d+\.\d+\.\d+/g)) {
         pins.add(m[0]);
+      }
+      for (const m of text.matchAll(
+        new RegExp(NESTED_WORKER_ACTIONS_SHA_PIN_RE.source, "g"),
+      )) {
+        pins.add(`@${m[1]}`);
       }
     }
   }
@@ -86,7 +95,7 @@ function main() {
   const result = verifyTagTreeNestedPins(root, targetTag);
   if (!result.ok) {
     console.error(
-      `::error::Gate P1 FAIL: tag ${targetTag} tree has nested pin(s) not aligned to ${result.expected}: ${result.misaligned.join(", ")}`,
+      `::error::Gate P1 FAIL: tag ${targetTag} tree has nested pin(s) not aligned to ${result.expected} (SHA pins are unaligned): ${result.misaligned.join(", ")}`,
     );
     process.exit(1);
   }

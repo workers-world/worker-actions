@@ -121,7 +121,7 @@ jobs:
             docs/templates
           persist-credentials: false
 
-      - name: Gate P1 — tag nested @actions/v* integrity
+      - name: Gate P1 — tag nested pin integrity (tag, no SHA)
         env:
           TAG_TREE_ROOT: tag-tree
           TARGET_TAG: ${{ env.TARGET_TAG }}
