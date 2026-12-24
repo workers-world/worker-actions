@@ -2,7 +2,7 @@
 /**
  * Deploy-tracker consumers API client (WW-151 Phase 1 API; dep=worker-actions Phase 2).
  * GET {CONSUMERS_API_BASE}/v1/consumers?dep=&status=
- * Optional POST /v1/consumers/scan?dep= when CONSUMERS_REFRESH=1 (SDK fanout).
+ * Optional POST /v1/consumers/scan?dep= when CONSUMERS_REFRESH=1 (SDK fanout / actions fleet).
  * Authorization: Bearer {RULES_ADMIN_TOKEN} (same token as registry rules admin).
  */
 import fs from "node:fs";

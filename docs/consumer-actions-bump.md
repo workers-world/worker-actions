@@ -17,7 +17,7 @@ Kill switch：仓库或 Org Variable **`ACTIONS_AUTO_BUMP=false`** 时整个 wor
 | wave | 谁触发 | 矩阵 |
 |------|--------|------|
 | **canary** | `create` 默认；或 `workflow_dispatch` + 可选 `consumer_repo` | 默认 `workers-world/mok1`；**不再**回落 Org Variable `CONSUMER_REPO` 以免误舰队 |
-| **fleet** | 仅 `workflow_dispatch`（deploy-tracker `07-fanout-bump`） | `/v1/consumers` 全量；**忽略** `CONSUMER_REPO` 与 `consumer_repo` |
+| **fleet** | 仅 `workflow_dispatch`（deploy-tracker `07-fanout-bump`） | `/v1/consumers` 全量；**忽略** `CONSUMER_REPO` 与 `consumer_repo`。prepare 先 `POST /v1/consumers/scan`（`CONSUMERS_REFRESH=1`）再 GET |
 
 mok1 官方 CI 转绿是 **deploy-tracker `SdkReleaseWorkflow` 06-mok1-canary** 硬闸；本 workflow 的 P1/P2 **不是**该闸。
 
@@ -56,6 +56,10 @@ Authorization: Bearer {RULES_ADMIN_TOKEN}
 | **RULES_ADMIN_TOKEN** | — | Org **Secret**；与 registry rules admin **同一 token**，仅 `Authorization: Bearer` |
 
 API 返回 **0** 个仓时 workflow **失败**，并提示检查 Phase 2 `dep=worker-actions` 与上述 secrets。
+
+仓集合仍是 deploy-tracker **pipeline registry**。catalog 同步会把未登记的 Worker（`kind=cf_worker` / Application Spec）和 Action 自动写入 D1；fleet 必须先 scan，否则快照仍是旧矩阵。
+
+`git push` bump 分支若遇 GitHub 瞬时错误（`Internal Server Error` / 5xx / `remote end hung up`），脚本最多重试 3 次（1s/2s/4s）。鉴权失败与 non-fast-forward 不重试。单仓补跑：`wave=canary` 且 `consumer_repo=workers-world/<repo>`。
 
 **单仓 / 试点覆盖**（跳过 API）：
 

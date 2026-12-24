@@ -117,6 +117,13 @@ test('worker-ci runs generated-copy-guard on consumer PRs and blocks auto-merge'
   assert.match(wf, /needs\.generated-copy-guard\.result == 'success'/);
 });
 
+test('worker-ci skips release-auto-merge when eval baseline paths change', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
+  assert.match(wf, /eval-baseline-guard:/);
+  assert.match(wf, /eval-baseline-guard\.mjs/);
+  assert.match(wf, /needs\.eval-baseline-guard\.outputs\.allow_auto_merge == 'true'/);
+});
+
 test('SHA pin is rejected', () => {
   const result = evaluateCopyChange({
     spec: rematchSpec,
