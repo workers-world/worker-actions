@@ -5,6 +5,7 @@ name: Worker ensure release PR
 # 若 merge 冲突且**仅** package.json / lockfile，自动保留 destin（--ours）并完成 merge + lock 对齐；其它冲突 fail-closed。
 # 默认创建即 ready；门禁全绿后 worker-ci 的 require_non_draft_pr + auto-merge 合入 master。
 # create_draft_release_pr: true 可恢复 draft 闸门（控 Cloudflare Builds 频率）。
+# require_version_bump（#212 / PGREQ20261030000004）：true 时仅当 dev package.json version 严格大于 master 才继续（包仓 caller；默认 false，Worker 仓行为不变）。
 # preflight（#221 Round 3 Axis D）：compare API 判定空 Release / 已有 open PR 时跳过 checkout·sync；skip_lock_precheck 省略 push 后重复 lock 门控。
 #
 # Caller（push job）：
@@ -39,6 +40,10 @@ on:
         default: "pat"
       skip_lock_precheck:
         description: "true：push 侧 sync-lock 已成功，跳过本 job 内重复的 package-lock-in-sync（#221 Round 3 Axis B/D）"
+        type: boolean
+        default: false
+      require_version_bump:
+        description: "true：仅当 dev 根 package.json version 严格大于 master 时才开/维护 Release PR（包仓；默认 false）"
         type: boolean
         default: false
     outputs:
@@ -123,6 +128,7 @@ jobs:
           RELEASE_BRANCH: ${{ inputs.release_branch }}
           MASTER_BRANCH: ${{ inputs.master_branch }}
           REPO: ${{ github.repository }}
+          REQUIRE_VERSION_BUMP: ${{ inputs.require_version_bump }}
         run: |
           set -euo pipefail
           if ! [[ "$RELEASE_BRANCH" =~ ^dev_[0-9]+_[0-9]+_[0-9]+$ ]]; then
@@ -130,6 +136,7 @@ jobs:
             echo "pr_number=" >> "$GITHUB_OUTPUT"
             echo "reason=non_pure_destin" >> "$GITHUB_OUTPUT"
             echo "needs_sync=false" >> "$GITHUB_OUTPUT"
+            echo "dev_package_version=" >> "$GITHUB_OUTPUT"
             echo "Skip: release_branch must be pure destin dev_X_Y_Z (numeric segments only)"
             exit 0
           fi
@@ -158,6 +165,69 @@ jobs:
               attempt=$((attempt + 1))
             done
           }
+          read_package_json_version() {
+            local ref="$1"
+            local b64=""
+            b64="$(gh_api_jq "repos/${REPO}/contents/package.json?ref=${ref}" '.content // empty' | tr -d '\n')"
+            if [ -z "${b64}" ]; then
+              echo "::error::根目录 package.json 在 ref ${ref} 上不存在；require_version_bump 无法比较版本"
+              exit 1
+            fi
+            printf '%s' "${b64}" | base64 -d | node -e "
+              const fs = require('fs');
+              const j = JSON.parse(fs.readFileSync(0, 'utf8'));
+              if (!j || typeof j.version !== 'string' || !j.version.trim()) {
+                console.error('::error::package.json 缺少有效 version 字段');
+                process.exit(1);
+              }
+              process.stdout.write(j.version.trim());
+            "
+          }
+          semver_strict_gt() {
+            local dev_ver="$1" master_ver="$2"
+            node -e "
+              const dev = process.argv[1], master = process.argv[2];
+              const re = /^(\\d+)\\.(\\d+)\\.(\\d+)/;
+              const pa = re.exec(String(dev).trim());
+              const pb = re.exec(String(master).trim());
+              if (!pa || !pb) {
+                console.error('::error::无效 semver 版本 dev=' + dev + ' master=' + master);
+                process.exit(1);
+              }
+              const a = [+pa[1], +pa[2], +pa[3]], b = [+pb[1], +pb[2], +pb[3]];
+              let gt = false;
+              for (let i = 0; i < 3; i++) {
+                if (a[i] > b[i]) { gt = true; break; }
+                if (a[i] < b[i]) { break; }
+              }
+              process.exit(gt ? 0 : 2);
+            " "$dev_ver" "$master_ver"
+          }
+          dev_package_version=""
+          if [ "${REQUIRE_VERSION_BUMP}" = "true" ]; then
+            master_pkg_ver="$(read_package_json_version "${MASTER_BRANCH}")"
+            dev_pkg_ver="$(read_package_json_version "${RELEASE_BRANCH}")"
+            dev_package_version="${dev_pkg_ver}"
+            echo "dev_package_version=${dev_package_version}" >> "$GITHUB_OUTPUT"
+            set +e
+            semver_strict_gt "${dev_pkg_ver}" "${master_pkg_ver}"
+            gt_rc=$?
+            set -e
+            if [ "${gt_rc}" -eq 2 ]; then
+              echo "short_circuit=true" >> "$GITHUB_OUTPUT"
+              echo "pr_number=" >> "$GITHUB_OUTPUT"
+              echo "reason=version_not_bumped" >> "$GITHUB_OUTPUT"
+              echo "needs_sync=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Skip ensure-release-pr: dev package.json version ${dev_pkg_ver} 未严格高于 master ${master_pkg_ver}（require_version_bump=true）"
+              exit 0
+            fi
+            if [ "${gt_rc}" -ne 0 ]; then
+              exit "${gt_rc}"
+            fi
+            echo "::notice::require_version_bump: dev ${dev_pkg_ver} > master ${master_pkg_ver}"
+          else
+            echo "dev_package_version=" >> "$GITHUB_OUTPUT"
+          fi
           existing="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
           ahead_by="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.ahead_by')"
           behind_by="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.behind_by')"
@@ -230,6 +300,8 @@ jobs:
           PR_TITLE_PREFIX: ${{ inputs.pr_title_prefix }}
           CREATE_DRAFT: ${{ inputs.create_draft_release_pr }}
           REPO: ${{ github.repository }}
+          REQUIRE_VERSION_BUMP: ${{ inputs.require_version_bump }}
+          DEV_PACKAGE_VERSION: ${{ steps.preflight.outputs.dev_package_version }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN}" ]; then
@@ -281,13 +353,17 @@ jobs:
           if [ "${CREATE_DRAFT}" = "true" ]; then
             DRAFT_ARGS=(--draft)
           fi
+          TITLE_SUFFIX=""
+          if [ "${REQUIRE_VERSION_BUMP}" = "true" ] && [ -n "${DEV_PACKAGE_VERSION}" ]; then
+            TITLE_SUFFIX=" (${DEV_PACKAGE_VERSION})"
+          fi
           pr_create_err="$(mktemp)"
           # timeout：gh 偶发在 GraphQL 已成功建 PR 后挂起；失联/挂起时先查是否已有 open PR（strategy-monitor#110）
           set +e
           timeout 180 gh pr create --repo "$REPO" \
             --base "$MASTER_BRANCH" \
             --head "$RELEASE_BRANCH" \
-            --title "${PR_TITLE_PREFIX} ${RELEASE_BRANCH} → ${MASTER_BRANCH}" \
+            --title "${PR_TITLE_PREFIX} ${RELEASE_BRANCH} → ${MASTER_BRANCH}${TITLE_SUFFIX}" \
             "${DRAFT_ARGS[@]}" \
             --body "$(cat <<'EOF'
           ## Release PR（自动创建）
