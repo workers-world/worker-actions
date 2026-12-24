@@ -59,7 +59,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout worker-actions tools
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.87
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.88
         with:
           repository: workers-world/worker-actions
           ref: ${{ inputs.actions_bundle_ref }}
