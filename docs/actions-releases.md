@@ -134,6 +134,8 @@ manifest 自动 bump 合进 master 后：给**下一档分支**用，不是给**
 适用：`action-notify-email` / `framework_sdk_worker` 等尚未完全迁到 `worker-ci` 门禁的仓，以及手动 `workflow_dispatch`。  
 **日常 Worker 仍用 `worker-ci`**（ensure-release-pr → verify/qodana → release-auto-merge；可选 ai-pr-review 非门禁），不要再开独立 promote 抢跑。
 
+**npm 包仓**（如 `framework_sdk_ui`）勿在任意 dev push 上照搬 Worker 的 ensure 行为；在 `worker-ensure-release-pr` caller 传 `require_version_bump: true`，仅当 dev 根 `package.json` `version` 相对 `master` **严格升高** 时才自动 dev→master Release PR（标题含版本号）。详见 [release-pr-ci.md](./release-pr-ci.md)。
+
 Caller：`permissions: {}` + `secrets: inherit`（须 `GHA_TOKEN`）。
 
 ## 升级 Worker
