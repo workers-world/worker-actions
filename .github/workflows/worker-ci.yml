@@ -151,7 +151,7 @@ jobs:
   #   needs.pure-destin-gate.outputs.release_track == 'true'（^dev_[0-9]+_[0-9]+_[0-9]+$，排除 *_pgreq*_verify 等后缀轨）
   #   && event_name==pull_request && action in opened|synchronize|reopened|ready_for_review
   #   && base_ref==master && same-repo
-  # 调整触发范围时请同步改：qodana / ai-pr-review / release-auto-merge / notify-blocked / ci-summary
+  # 调整触发范围时请同步改：qodana / ai-pr-review / eval-baseline-guard / release-auto-merge / notify-blocked / ci-summary
   # push 上 ensure-release-pr 使用相同 release_track；push verify/sync-lock 仍接受任意 dev_* 前缀。
   pure-destin-gate:
     # 无 checkout，只做分支名分类。#347 曾固定 ubuntu-latest 以免抢自托管槽（#213），
@@ -415,8 +415,41 @@ jobs:
       config_path: ${{ inputs.ai_review_config }}
       actions_bundle_ref: actions/v0.2.39
 
+  # 改 golden / rules JSON / Qodana baseline 须人合；job 成功但 allow_auto_merge=false 时跳过 merge
+  eval-baseline-guard:
+    if: |
+      github.event_name == 'pull_request' &&
+      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+      github.base_ref == 'master' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && vars.GHA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      allow_auto_merge: ${{ steps.scan.outputs.allow_auto_merge }}
+    steps:
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.88
+        with:
+          fetch-depth: 0
+          persist-credentials: "false"
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.88
+        with:
+          repository: workers-world/worker-actions
+          ref: ${{ job.workflow_sha }}
+          path: .ww-gha
+          fetch-depth: 1
+          persist-credentials: "false"
+      - name: Detect eval baseline path changes
+        id: scan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          node .ww-gha/tools/eval-baseline-guard.mjs --base "$BASE_SHA" --repo-root "$GITHUB_WORKSPACE"
+
   release-auto-merge:
-    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, generated-copy-guard]
+    needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, generated-copy-guard, eval-baseline-guard]
     if: |
       always() &&
       needs.pure-destin-gate.outputs.release_track == 'true' &&
@@ -428,6 +461,8 @@ jobs:
       (inputs.require_non_draft_pr != true || github.event.pull_request.draft == false) &&
       needs.verify.result == 'success' &&
       needs.generated-copy-guard.result == 'success' &&
+      needs.eval-baseline-guard.result == 'success' &&
+      needs.eval-baseline-guard.outputs.allow_auto_merge == 'true' &&
       (needs.qodana.result == 'success' || needs.qodana.result == 'skipped') &&
       (needs.builds-correctness-gate.result == 'success' || needs.builds-correctness-gate.result == 'skipped')
     # merge 凭证走 PAT（GHA_TOKEN）或 App（bot=app）；勿给 GITHUB_TOKEN 写权限
