@@ -10,7 +10,11 @@ import {
   assertActionsPinBumpOnlyTouchesWorkflows,
   buildAuthenticatedRepoUrl,
   buildBotHeadPushLeaseFlags,
+  GIT_PUSH_MAX_ATTEMPTS,
   HEAD_BRANCH,
+  gitPushBackoffMs,
+  isRetryableGitPushError,
+  retryGitPush,
   snapshotActionsBumpManifestGuards,
 } from "./bump-consumer.mjs";
 import {
@@ -148,4 +152,76 @@ test("buildAuthenticatedRepoUrl: x-access-token embed (private consumer clone/pu
     "https://x-access-token:fake-app-token@github.com/workers-world/browser_run.git",
   );
   assert.doesNotMatch(url, /^https:\/\/github\.com\//);
+});
+
+test("isRetryableGitPushError: GitHub 5xx yes, auth/non-fast-forward no", () => {
+  assert.equal(isRetryableGitPushError("remote: Internal Server Error"), true);
+  assert.equal(
+    isRetryableGitPushError(
+      "remote: Internal Server Error\n ! [remote rejected] chore/bump -> chore/bump (Internal Server Error)\nerror: failed to push some refs to 'https://github.com/workers-world/fund-monitor-worker.git'",
+    ),
+    true,
+  );
+  assert.equal(isRetryableGitPushError("The remote end hung up unexpectedly"), true);
+  assert.equal(isRetryableGitPushError("HTTP 503"), true);
+  assert.equal(
+    isRetryableGitPushError("fatal: unable to access 'https://github.com/x.git/': The requested URL returned error: 502"),
+    true,
+  );
+  assert.equal(isRetryableGitPushError("Authentication failed"), false);
+  assert.equal(isRetryableGitPushError("non-fast-forward"), false);
+  assert.equal(
+    isRetryableGitPushError(
+      " ! [rejected] chore/bump -> chore/bump (non-fast-forward)\nerror: failed to push some refs",
+    ),
+    false,
+  );
+});
+
+test("retryGitPush: retries 503 then succeeds; auth fails immediately", () => {
+  let n = 0;
+  const sleeps = [];
+  const ok = retryGitPush(
+    () => {
+      n += 1;
+      if (n < 3) {
+        throw new Error("git push failed (128): remote: Internal Server Error");
+      }
+      return "pushed";
+    },
+    { sleep: (ms) => sleeps.push(ms) },
+  );
+  assert.equal(ok, "pushed");
+  assert.equal(n, 3);
+  assert.deepEqual(sleeps, [gitPushBackoffMs(0), gitPushBackoffMs(1)]);
+
+  let authTries = 0;
+  assert.throws(
+    () =>
+      retryGitPush(
+        () => {
+          authTries += 1;
+          throw new Error("git push failed (128): Authentication failed");
+        },
+        { sleep: () => {} },
+      ),
+    /Authentication failed/,
+  );
+  assert.equal(authTries, 1);
+});
+
+test("retryGitPush: gives up after max attempts", () => {
+  let n = 0;
+  assert.throws(
+    () =>
+      retryGitPush(
+        () => {
+          n += 1;
+          throw new Error("git push failed (128): HTTP 503");
+        },
+        { sleep: () => {} },
+      ),
+    /HTTP 503/,
+  );
+  assert.equal(n, GIT_PUSH_MAX_ATTEMPTS);
 });

@@ -157,6 +157,7 @@ jobs:
           CONSUMERS_API_BASE: ${{ env.CONSUMERS_API_BASE }}
           CONSUMERS_DEP: ${{ env.CONSUMERS_DEP }}
           CONSUMERS_STATUS: ${{ env.CONSUMERS_STATUS }}
+          CONSUMERS_REFRESH: ${{ env.WAVE == 'fleet' && '1' || '' }}
           RULES_ADMIN_TOKEN: ${{ secrets.RULES_ADMIN_TOKEN }}
         run: node tools/consumer-actions-bump/fetch-consumers.mjs
 
