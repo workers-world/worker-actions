@@ -426,6 +426,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: write
     outputs:
       allow_auto_merge: ${{ steps.scan.outputs.allow_auto_merge }}
     steps:
@@ -447,6 +448,16 @@ jobs:
         run: |
           set -euo pipefail
           node .ww-gha/tools/eval-baseline-guard.mjs --base "$BASE_SHA" --repo-root "$GITHUB_WORKSPACE"
+      - name: Post eval baseline skip notice on PR
+        if: steps.scan.outputs.allow_auto_merge == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BASELINE_HITS: ${{ steps.scan.outputs.baseline_hits }}
+        run: |
+          set -euo pipefail
+          node .ww-gha/tools/eval-baseline-guard.mjs --pr-notice
 
   release-auto-merge:
     needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, generated-copy-guard, eval-baseline-guard]

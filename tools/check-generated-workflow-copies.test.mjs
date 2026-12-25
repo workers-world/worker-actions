@@ -122,6 +122,8 @@ test('worker-ci skips release-auto-merge when eval baseline paths change', () =>
   assert.match(wf, /eval-baseline-guard:/);
   assert.match(wf, /eval-baseline-guard\.mjs/);
   assert.match(wf, /needs\.eval-baseline-guard\.outputs\.allow_auto_merge == 'true'/);
+  assert.match(wf, /Post eval baseline skip notice on PR/);
+  assert.match(wf, /eval-baseline-guard\.mjs --pr-notice/);
 });
 
 test('SHA pin is rejected', () => {
