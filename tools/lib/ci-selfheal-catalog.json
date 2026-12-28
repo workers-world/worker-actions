@@ -180,7 +180,7 @@
       "match": {
         "source": "log",
         "op": "regex",
-        "value": "fatal: unable to access 'https://github\\.com/[^']*': [^\\n]*(?:GnuTLS|TLS connection was non-properly terminated|SSL_ERROR_SYSCALL|SSL_read|SSL_connect|SSL connect error|Connection reset|timed out|Could not resolve host|Failed to connect|Empty reply from server|Recv failure|Send failure|HTTP/2 stream|returned error: 5\\d\\d)"
+        "value": "sync-master transient remote error persisted|fatal: unable to access 'https://github\\.com/[^']*': [^\\n]*(?:GnuTLS|TLS connection was non-properly terminated|SSL_ERROR_SYSCALL|SSL_read|SSL_connect|SSL connect error|Connection reset|timed out|Could not resolve host|Failed to connect|Empty reply from server|Recv failure|Send failure|HTTP/2 stream|returned error: 5\\d\\d)"
       }
     },
     {

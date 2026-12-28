@@ -21,7 +21,7 @@ is_transient_remote_error() {
 # retry_remote <cmd> [args...]
 # On success stdout is passed through untouched; stderr stays on stderr.
 retry_remote() {
-  local attempt=1 code outf errf err
+  local attempt=1 code outf errf err transient
   local -a cmd=("$@")
   if [ "$1" = "gh" ]; then
     cmd=(timeout "$REMOTE_RETRY_GH_TIMEOUT_SECONDS" "$@")
@@ -38,12 +38,20 @@ retry_remote() {
       return 0
     fi
     if [ "$1" = "gh" ] && [ "$code" -eq 124 ]; then
-      echo "gh $2 api.github.com i/o timeout after ${REMOTE_RETRY_GH_TIMEOUT_SECONDS}s" >>"$errf"
+      echo "gh $2: operation timed out after ${REMOTE_RETRY_GH_TIMEOUT_SECONDS}s" >>"$errf"
     fi
     err="$(cat "$errf" "$outf")"
-    if [ "$attempt" -ge "$REMOTE_RETRY_MAX_ATTEMPTS" ] || ! is_transient_remote_error "$err"; then
+    transient=false
+    if is_transient_remote_error "$err"; then
+      transient=true
+    fi
+    if [ "$transient" = false ] || [ "$attempt" -ge "$REMOTE_RETRY_MAX_ATTEMPTS" ]; then
       cat "$outf" >&2
       cat "$errf" >&2
+      if [ "$transient" = true ]; then
+        # Matched by ci.infra.git.transport_transient in tools/lib/ci-selfheal-catalog.json.
+        echo "::error::sync-master transient remote error persisted after ${attempt} attempts ($1 $2)" >&2
+      fi
       rm -f "$outf" "$errf"
       return "$code"
     fi

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { classifyFailureText } from './ci-selfheal-catalog.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const actionDir = path.join(root, '.github/actions/sync-master-into-release-branch');
@@ -117,6 +118,20 @@ test('sync-master gives up after 3 attempts and surfaces the transport error', (
   assert.match(r.stderr, /GnuTLS recv error/);
 });
 
+for (const [target, msg] of [
+  ['git fetch', 'fatal: the remote end hung up unexpectedly'],
+  ['git fetch', 'error: RPC failed; curl 56 Recv failure\nfatal: early EOF'],
+  ['gh api', 'gh: Bad Gateway (HTTP 502)'],
+]) {
+  test(`exhausted ${target} retries are rematchable: ${msg.split('\n')[0]}`, (t) => {
+    const fx = setup(t);
+    const r = fx.run({ FAIL_ON: target, FAIL_TIMES: '9', FAIL_MSG: msg });
+    assert.equal(r.status, 128);
+    assert.equal(fx.calls(), 3);
+    assert.equal(classifyFailureText(r.stderr).rematchCandidate?.id, 'ci.infra.git.transport_transient');
+  });
+}
+
 test('sync-master does not retry auth failures', (t) => {
   const fx = setup(t);
   const r = fx.run({
@@ -126,4 +141,5 @@ test('sync-master does not retry auth failures', (t) => {
   });
   assert.equal(r.status, 128);
   assert.equal(fx.calls(), 1);
+  assert.equal(classifyFailureText(r.stderr).rematchCandidate, null);
 });

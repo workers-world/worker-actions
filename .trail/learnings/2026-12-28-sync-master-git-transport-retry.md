@@ -28,6 +28,7 @@ non-fast-forward 立即失败。catalog 增加 log 签名 `ci.infra.git.transpor
 
 ## Watch out
 
+- 重试耗尽时输出固定标记 `sync-master transient remote error persisted`，catalog 靠它覆盖所有可重试错误。
 - 中间重试不要把原始传输错误写进日志，否则同一 job 之后的确定性失败会被 rematch 误判。
 - stdout 与 stderr 分开，成功路径只返回 stdout。
 - 新增的 `git`/`gh` 远端调用要包 `retry_remote`。
