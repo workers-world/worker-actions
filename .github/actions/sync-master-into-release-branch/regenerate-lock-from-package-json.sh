@@ -29,7 +29,11 @@ fi
 
 node "$refresh_script"
 
-git add package-lock.json .npmrc 2>/dev/null || git add package-lock.json
+git add package-lock.json
+# 无 @workers-world/* 依赖的消费仓可能没有 .npmrc
+if [ -e .npmrc ]; then
+  git add .npmrc
+fi
 if ! git diff --cached --quiet; then
   git commit -m "chore: realign package-lock after master merge (destin pins)"
 fi
