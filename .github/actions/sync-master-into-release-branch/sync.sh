@@ -6,14 +6,17 @@ RELEASE_BRANCH="${RELEASE_BRANCH:?}"
 MASTER_BRANCH="${MASTER_BRANCH:?}"
 REPO="${REPO:?}"
 
+# shellcheck source=remote-retry.sh
+. "${ACTION_DIR}/remote-retry.sh"
+
 if ! [[ "$RELEASE_BRANCH" =~ ^dev_[0-9]+_[0-9]+_[0-9]+$ ]]; then
   echo "Skip sync: release_branch must be pure destin dev_X_Y_Z (numeric segments only)"
   echo "skipped=true" >> "$GITHUB_OUTPUT"
   exit 0
 fi
 
-git fetch origin "$MASTER_BRANCH" "$RELEASE_BRANCH"
-behind_by="$(gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.behind_by')"
+retry_remote git fetch origin "$MASTER_BRANCH" "$RELEASE_BRANCH"
+behind_by="$(retry_remote gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.behind_by')"
 if [ "${behind_by}" = "0" ]; then
   echo "Skip sync: ${RELEASE_BRANCH} already contains ${MASTER_BRANCH}"
   echo "skipped=true" >> "$GITHUB_OUTPUT"
@@ -23,8 +26,8 @@ fi
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git checkout "$RELEASE_BRANCH"
-git pull --ff-only origin "$RELEASE_BRANCH"
-behind_by="$(gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.behind_by')"
+retry_remote git pull --ff-only origin "$RELEASE_BRANCH"
+behind_by="$(retry_remote gh api "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" --jq '.behind_by')"
 if [ "${behind_by}" = "0" ]; then
   echo "Skip sync: ${RELEASE_BRANCH} already contains ${MASTER_BRANCH} (after fetch)"
   echo "skipped=true" >> "$GITHUB_OUTPUT"
@@ -56,9 +59,9 @@ ${conflict_list}
 解决并 push 后 CI 会重跑本步骤；合并干净后才会创建或继续维护 Release PR。
 EOF
 )"
-    pr_num="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
+    pr_num="$(retry_remote gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
     if [ -n "$pr_num" ]; then
-      is_draft="$(gh pr view "$pr_num" --repo "$REPO" --json isDraft --jq '.isDraft')"
+      is_draft="$(retry_remote gh pr view "$pr_num" --repo "$REPO" --json isDraft --jq '.isDraft')"
       if [ "$is_draft" != "true" ]; then
         gh pr ready "$pr_num" --undo --repo "$REPO"
       fi
@@ -84,7 +87,7 @@ if [ "$auto_resolved" = "true" ]; then
   bash "${ACTION_DIR}/regenerate-lock-from-package-json.sh" "$ACTION_DIR"
 fi
 
-git push origin "$RELEASE_BRANCH"
+retry_remote git push origin "$RELEASE_BRANCH"
 echo "Synced ${MASTER_BRANCH} into ${RELEASE_BRANCH} (merge commit pushed)"
 {
   echo "skipped=false"

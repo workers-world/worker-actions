@@ -169,6 +169,21 @@
       }
     },
     {
+      "id": "ci.infra.git.transport_transient",
+      "class": "infra",
+      "tier": "A",
+      "action": "rerun_failed",
+      "owner": "platform",
+      "enabled": true,
+      "cap": 2,
+      "label": "git 访问 GitHub 的 TLS/连接瞬时失败（fetch/pull/push）",
+      "match": {
+        "source": "log",
+        "op": "regex",
+        "value": "sync-master transient remote error persisted|fatal: unable to access 'https://github\\.com/[^']*': [^\\n]*(?:GnuTLS|TLS connection was non-properly terminated|SSL_ERROR_SYSCALL|SSL_read|SSL_connect|SSL connect error|Connection reset|timed out|Could not resolve host|Failed to connect|Empty reply from server|Recv failure|Send failure|HTTP/2 stream|returned error: 5\\d\\d)"
+      }
+    },
+    {
       "id": "ci.infra.runner.setup_job",
       "class": "infra",
       "tier": "A",
