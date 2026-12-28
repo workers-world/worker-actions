@@ -101,9 +101,9 @@ jobs:
             exit 1
           fi
 
-          # WW-1080 / #352 / WW-1580：live isDraft skip + GraphQL 瞬时错误有界重试（与 tools/lib/release-merge-guards.mjs 对齐）
+          # WW-1080 / #352 / WW-1580 / WW-2231：live isDraft skip + GraphQL 瞬时错误有界重试（与 tools/lib/release-merge-guards.mjs 对齐）
           # 契约标记：isDraft / Pull Request is still a draft / TLS handshake timeout /
-          #   Something went wrong while executing your query
+          #   Something went wrong while executing your query / connection timed out
           MAX_ATTEMPTS=3
           BACKOFFS=(0 5 15)
 
@@ -115,6 +115,10 @@ jobs:
           }
           is_retryable_graphql() {
             is_tls_handshake "$1" || is_graphql_platform_transient "$1"
+          }
+          # 传输层中断：请求可能已到服务端，merge 须先 reconcile 再决定是否重试。
+          is_transport_transient() {
+            printf '%s' "$1" | grep -Eqi 'api\.github\.com.*(connection timed out|i/o timeout|connection reset by peer|unexpected EOF|": EOF)'
           }
           is_draft_refusal() {
             printf '%s' "$1" | grep -qi 'Pull Request is still a draft'
@@ -128,7 +132,7 @@ jobs:
           # 返回：0 成功；2 草稿拒绝；1 其它失败（含重试耗尽）。
           run_gh_tls_retry() {
             local attempt=1
-            local out err fail_out classify ec delay err_file
+            local out err fail_out classify ec delay err_file read_transport
             GH_LAST_OUT=""
             while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
               delay="${BACKOFFS[$((attempt - 1))]:-0}"
@@ -167,9 +171,15 @@ jobs:
                 printf '%s\n' "$fail_out"
                 return 2
               fi
-              if is_retryable_graphql "$classify" || is_retryable_graphql "$fail_out"; then
+              read_transport=0
+              if [ "${3:-}" != "merge" ] && is_transport_transient "$fail_out"; then
+                read_transport=1
+              fi
+              if [ "$read_transport" -eq 1 ] || is_retryable_graphql "$classify" || is_retryable_graphql "$fail_out"; then
                 if is_tls_handshake "$classify" || is_tls_handshake "$fail_out"; then
                   echo "::warning::gh TLS handshake timeout（attempt ${attempt}/${MAX_ATTEMPTS}）" >&2
+                elif [ "$read_transport" -eq 1 ]; then
+                  echo "::warning::gh API transport error（attempt ${attempt}/${MAX_ATTEMPTS}）" >&2
                 else
                   echo "::warning::gh GraphQL platform transient（attempt ${attempt}/${MAX_ATTEMPTS}）" >&2
                 fi
@@ -226,29 +236,48 @@ jobs:
             exit 1
           fi
 
-          set +e
-          merge_out="$(run_gh_tls_retry gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch=false)"
-          merge_ec=$?
-          set -e
-          if [ "$merge_ec" -eq 0 ]; then
-            echo "Merged release PR #${PR_NUMBER} (${HEAD_REF} → ${MASTER_BRANCH})"
-            exit 0
-          fi
-          if [ "$merge_ec" -eq 2 ] || is_draft_refusal "$merge_out"; then
-            echo "::notice::PR #${PR_NUMBER} Pull Request is still a draft（mergePullRequest）；skip merge（策略 hold）"
-            exit 0
-          fi
-          if is_retryable_graphql "$merge_out"; then
-            # reconcile：TLS never-sent 或平台瞬时后，mutation 可能已生效；再读 state，已 MERGED 则当成功
+          merge_attempt=1
+          while true; do
             set +e
-            recon="$(run_gh_tls_retry gh pr view "$PR_NUMBER" --repo "$REPO" --json state --jq .state)"
-            recon_ec=$?
+            merge_out="$(run_gh_tls_retry gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch=false --match-head-commit "$EXPECTED_HEAD_SHA")"
+            merge_ec=$?
             set -e
-            if [ "$recon_ec" -eq 0 ] && [ "$recon" = "MERGED" ]; then
+            if [ "$merge_ec" -eq 0 ]; then
+              echo "Merged release PR #${PR_NUMBER} (${HEAD_REF} → ${MASTER_BRANCH})"
+              exit 0
+            fi
+            if [ "$merge_ec" -eq 2 ] || is_draft_refusal "$merge_out"; then
+              echo "::notice::PR #${PR_NUMBER} Pull Request is still a draft（mergePullRequest）；skip merge（策略 hold）"
+              exit 0
+            fi
+
+            # reconcile：任何 merge 失败都再读一次 PR；mutation 可能已生效而响应丢失，已 MERGED 则当成功
+            set +e
+            recon_json="$(run_gh_tls_retry gh pr view "$PR_NUMBER" --repo "$REPO" --json state,headRefOid,isDraft)"
+            recon_ec=$?
+            recon=""
+            recon_head=""
+            recon_draft=""
+            if [ "$recon_ec" -eq 0 ]; then
+              recon="$(printf '%s' "$recon_json" | jq -r '.state')"
+              recon_head="$(printf '%s' "$recon_json" | jq -r '.headRefOid')"
+              recon_draft="$(printf '%s' "$recon_json" | jq -r '.isDraft')"
+            fi
+            set -e
+            if [ "$recon" = "MERGED" ]; then
               echo "PR #${PR_NUMBER} already MERGED after GraphQL flake；treat as success"
               exit 0
             fi
-          fi
+            if is_transport_transient "$merge_out" && [ "$recon" = "OPEN" ] &&
+              [ "$recon_head" = "$EXPECTED_HEAD_SHA" ] && [ "$recon_draft" != "true" ] &&
+              [ "$merge_attempt" -lt "$MAX_ATTEMPTS" ]; then
+              echo "::warning::gh pr merge transport error（attempt ${merge_attempt}/${MAX_ATTEMPTS}）；PR 仍 OPEN，重试 merge"
+              merge_attempt=$((merge_attempt + 1))
+              sleep "${BACKOFFS[$((merge_attempt - 1))]:-0}"
+              continue
+            fi
+            break
+          done
           echo "::error::gh pr merge 失败"
           printf '%s\n' "$merge_out"
           exit 1
