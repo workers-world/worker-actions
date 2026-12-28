@@ -7,11 +7,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   DRAFT_MERGE_REFUSAL_MARKER,
+  GITHUB_TRANSPORT_TIMEOUT_MARKER,
   GRAPHQL_PLATFORM_TRANSIENT_MARKER,
   GRAPHQL_TLS_HANDSHAKE_MARKER,
   MERGE_TLS_BACKOFF_SECONDS,
   MERGE_TLS_MAX_ATTEMPTS,
   evaluateMergeAttemptFailure,
+  evaluateMergeReconcile,
+  isGithubTransportTransientError,
   isDraftMergeRefusal,
   isGithubGraphqlPlatformTransientError,
   isNeverSentGithubGraphqlError,
@@ -241,4 +244,107 @@ exit 1
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^EC=2$/m);
   assert.match(result.stdout, /Pull Request is still a draft/);
+});
+
+const TCP_TIMEOUT =
+  'Post "https://api.github.com/graphql": read tcp 172.30.0.2:58314->198.18.128.4:443: read: connection timed out';
+
+test('isGithubTransportTransientError matches GitHub API transport failures only', () => {
+  assert.equal(isGithubTransportTransientError(TCP_TIMEOUT), true);
+  assert.equal(
+    isGithubTransportTransientError('Post "https://api.github.com/graphql": dial tcp 1.2.3.4:443: i/o timeout'),
+    true,
+  );
+  assert.equal(isGithubTransportTransientError('Post "https://api.github.com/graphql": EOF'), true);
+  assert.equal(isGithubTransportTransientError('connection reset by peer'), false);
+  assert.equal(isGithubTransportTransientError('GraphQL: Pull Request is not mergeable'), false);
+  assert.equal(isRetryableGithubGraphqlError(TCP_TIMEOUT), false);
+  assert.match(fs.readFileSync(mergeYml, 'utf8'), new RegExp(GITHUB_TRANSPORT_TIMEOUT_MARKER));
+});
+
+test('evaluateMergeReconcile: merged succeeds, open retries only on the verified head', () => {
+  const base = { state: 'OPEN', headRefOid: 'abc', expectedHeadSha: 'abc', isDraft: false, errorText: TCP_TIMEOUT };
+  assert.equal(evaluateMergeReconcile({ ...base, state: 'MERGED' }).action, 'success');
+  assert.equal(evaluateMergeReconcile(base).action, 'retry');
+  assert.equal(evaluateMergeReconcile({ ...base, headRefOid: 'def' }).reason, 'head_changed');
+  assert.equal(evaluateMergeReconcile({ ...base, isDraft: true }).reason, 'pr_is_draft');
+  assert.equal(evaluateMergeReconcile({ ...base, state: 'CLOSED' }).reason, 'pr_not_open');
+  assert.equal(evaluateMergeReconcile({ ...base, errorText: 'merge conflict' }).reason, 'non_retryable');
+  assert.equal(
+    evaluateMergeReconcile({ ...base, attempt: MERGE_TLS_MAX_ATTEMPTS }).reason,
+    'transport_attempt_cap',
+  );
+});
+
+const hasJq = spawnSync('jq', ['--version']).status === 0;
+
+function runMergeStep(scenario) {
+  const source = fs.readFileSync(mergeYml, 'utf8');
+  const start = source.indexOf('          set -euo pipefail\n          if [ -z "${GH_TOKEN}" ]');
+  assert.ok(start >= 0, 'merge YAML must contain the merge step');
+  const script = source
+    .slice(start)
+    .split('\n')
+    .map((line) => line.replace(/^ {10}/, ''))
+    .join('\n')
+    .replace('BACKOFFS=(0 5 15)', 'BACKOFFS=(0 0 0)');
+  const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || '/tmp', 'gh-merge-'));
+  fs.writeFileSync(path.join(dir, 'state'), 'OPEN');
+  fs.writeFileSync(path.join(dir, 'merges'), '0');
+  const fakeBin = `#!/usr/bin/env bash
+d="$RUNNER_TEMP"
+if [ "$2" = "view" ]; then
+  printf '{"state":"%s","mergeable":"MERGEABLE","baseRefName":"master","headRefOid":"abc","isDraft":false}\\n' "$(cat "$d/state")"
+  exit 0
+fi
+n=$(( $(cat "$d/merges") + 1 ))
+echo "$n" > "$d/merges"
+${scenario}
+`;
+  fs.writeFileSync(path.join(dir, 'gh'), fakeBin, { mode: 0o755 });
+  const result = spawnSync('bash', ['-c', script], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      RUNNER_TEMP: dir,
+      GH_TOKEN: 'x',
+      BOT: 'pat',
+      PR_NUMBER: '97',
+      HEAD_REF: 'dev_00_03_00',
+      EXPECTED_HEAD_SHA: 'abc',
+      MASTER_BRANCH: 'master',
+      REPO: 'o/r',
+    },
+  });
+  const merges = Number(fs.readFileSync(path.join(dir, 'merges'), 'utf8'));
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { ...result, merges };
+}
+
+test('merge step: TCP timeout after the merge landed is treated as success', { skip: !hasJq }, () => {
+  const r = runMergeStep(`echo MERGED > "$d/state"\necho '${TCP_TIMEOUT}' >&2\nexit 1`);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /already MERGED after GraphQL flake/);
+  assert.equal(r.merges, 1);
+});
+
+test('merge step: TCP timeout with PR still OPEN retries the merge', { skip: !hasJq }, () => {
+  const r = runMergeStep(`if [ "$n" -eq 1 ]; then echo '${TCP_TIMEOUT}' >&2; exit 1; fi\nexit 0`);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Merged release PR #97/);
+  assert.equal(r.merges, 2);
+});
+
+test('merge step: persistent TCP timeout fails after the attempt cap', { skip: !hasJq }, () => {
+  const r = runMergeStep(`echo '${TCP_TIMEOUT}' >&2\nexit 1`);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /gh pr merge 失败/);
+  assert.equal(r.merges, MERGE_TLS_MAX_ATTEMPTS);
+});
+
+test('merge step: deterministic merge failure is not retried', { skip: !hasJq }, () => {
+  const r = runMergeStep(`echo 'GraphQL: Pull Request is not mergeable' >&2\nexit 1`);
+  assert.equal(r.status, 1);
+  assert.equal(r.merges, 1);
 });

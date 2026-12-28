@@ -64,6 +64,20 @@ test('classify GH API compare connection timed out (log) → rematch candidate',
   assert.equal(r.veto, null);
 });
 
+test('classify git GnuTLS transport failure (log) → rematch candidate', () => {
+  const text =
+    "fatal: unable to access 'https://github.com/workers-world/advisor-worker/': GnuTLS recv error (-110): The TLS connection was non-properly terminated.\n";
+  const r = classifyFailureText(text);
+  assert.equal(r.rematchCandidate?.id, 'ci.infra.git.transport_transient');
+  assert.equal(r.veto, null);
+});
+
+test('git 403 is not a transport rematch candidate', () => {
+  const text =
+    "fatal: unable to access 'https://github.com/workers-world/advisor-worker/': The requested URL returned error: 403\n";
+  assert.equal(classifyFailureText(text).rematchCandidate, null);
+});
+
 test('validateCatalog rejects bad id', () => {
   const bad = {
     version: 1,
