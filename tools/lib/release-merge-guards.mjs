@@ -1,5 +1,5 @@
 /**
- * Release auto-merge 守卫：草稿 skip、GraphQL 瞬时错误有界重试（WW-1080 / #352 / WW-1580）。
+ * Release auto-merge 守卫：草稿 skip、GraphQL 瞬时错误有界重试（WW-1080 / #352 / WW-1580 / WW-2231）。
  * 与 worker-release-auto-merge.yml 步骤内 bash 字面量保持一致（契约测试核对）。
  */
 
@@ -27,6 +27,12 @@ const GRAPHQL_TLS_HANDSHAKE_RE = /TLS handshake timeout/i;
 const GRAPHQL_TLS_POST_RE =
   /Post\s+"https:\/\/api\.github\.com\/graphql":\s*net\/http:\s*TLS handshake timeout/i;
 const GRAPHQL_PLATFORM_TRANSIENT_RE = /Something went wrong while executing your query/i;
+
+/** YAML / annotations 契约标记：GitHub API 传输层超时（请求可能已到服务端）。 */
+export const GITHUB_TRANSPORT_TIMEOUT_MARKER = 'connection timed out';
+
+const GITHUB_TRANSPORT_TRANSIENT_RE =
+  /api\.github\.com[^\n]*(?:connection timed out|i\/o timeout|connection reset by peer|unexpected EOF|": EOF)/i;
 
 /**
  * @param {{ state?: string, isDraft?: boolean | string | null }} input
@@ -83,6 +89,50 @@ export function isGithubGraphqlPlatformTransientError(text) {
  */
 export function isRetryableGithubGraphqlError(text) {
   return isNeverSentGithubGraphqlError(text) || isGithubGraphqlPlatformTransientError(text);
+}
+
+/**
+ * GitHub API 传输层中断（读超时 / reset / EOF）。mutation 可能已生效，
+ * 因此不进 isRetryableGithubGraphqlError 的盲重试，改走 evaluateMergeReconcile。
+ */
+export function isGithubTransportTransientError(text) {
+  return GITHUB_TRANSPORT_TRANSIENT_RE.test(String(text ?? ''));
+}
+
+/**
+ * merge 失败后再读 PR 的决策（与 YAML merge 循环对齐）。
+ * @param {{
+ *   state?: string,
+ *   headRefOid?: string,
+ *   expectedHeadSha?: string,
+ *   isDraft?: boolean | string | null,
+ *   errorText?: string,
+ *   attempt?: number,
+ * }} ctx
+ * @returns {{ action: 'success' | 'retry' | 'fail', reason: string }}
+ */
+export function evaluateMergeReconcile({
+  state,
+  headRefOid,
+  expectedHeadSha,
+  isDraft,
+  errorText,
+  attempt = 1,
+}) {
+  const s = String(state ?? '').trim().toUpperCase();
+  if (s === 'MERGED') return { action: 'success', reason: 'already_merged' };
+  if (!isGithubTransportTransientError(errorText)) {
+    return { action: 'fail', reason: 'non_retryable' };
+  }
+  if (s !== 'OPEN') return { action: 'fail', reason: 'pr_not_open' };
+  if (!expectedHeadSha || headRefOid !== expectedHeadSha) {
+    return { action: 'fail', reason: 'head_changed' };
+  }
+  if (parseIsDraft(isDraft)) return { action: 'fail', reason: 'pr_is_draft' };
+  if (attempt >= MERGE_TLS_MAX_ATTEMPTS) {
+    return { action: 'fail', reason: 'transport_attempt_cap' };
+  }
+  return { action: 'retry', reason: 'transport_transient' };
 }
 
 export function isGraphqlTlsHandshakeError(text) {
