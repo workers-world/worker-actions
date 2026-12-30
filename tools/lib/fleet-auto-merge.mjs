@@ -100,7 +100,7 @@ export function applyFleetAutoMerge(opts) {
       stdio: ["ignore", "pipe", "pipe"],
     });
   };
-  ensure(ready, "0e8a16", "Fleet bot PR ready for destin auto-merge when checks pass");
+  ensure(ready, "0e8a16", "Fleet bot PR ready for dev auto-merge when checks pass");
   ensure(typeLabel, "1d76db", `Fleet bot PR type ${type.id}`);
 
   const editArgs = ["pr", "edit", String(opts.prNumber), "--repo", opts.repo, "--add-label", typeLabel];

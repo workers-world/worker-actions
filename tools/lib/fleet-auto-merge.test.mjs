@@ -75,7 +75,7 @@ test("title match requires headPrefix when head is present", () => {
   assert.equal(typeMatches(npm, "chore: bump Cloudflare npm deps (peer-aware)", "feature/manual"), false);
 });
 
-test("worker-actions ci.yml auto-merges destin backfill after lint", () => {
+test("worker-actions ci.yml auto-merges dev backfill after lint", () => {
   const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   assert.match(ci, /branches: \["master", "dev_\*"\]/);
   assert.match(ci, /uses: \.\/\.github\/workflows\/worker-fleet-auto-merge\.yml/);

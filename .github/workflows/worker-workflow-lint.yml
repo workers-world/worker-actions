@@ -421,7 +421,7 @@ jobs:
           fi
           pin="${versions}"
           pin_tag="${pin#@}"
-          # 与 align-destin-pins / nested-pins-lib 一致：以 origin ls-remote 为权威 latest（#294）
+          # 与 align-dev-pins / nested-pins-lib 一致：以 origin ls-remote 为权威 latest（#294）
           if [ -f tools/actions-bundle/nested-pins-lib.sh ]; then
             # shellcheck source=tools/actions-bundle/nested-pins-lib.sh
             source tools/actions-bundle/nested-pins-lib.sh

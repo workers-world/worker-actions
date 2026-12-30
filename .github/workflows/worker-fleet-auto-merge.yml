@@ -1,6 +1,6 @@
 name: Worker fleet auto-merge
 
-# fleet bot PR → destin（dev_*）：门禁绿后 squash merge。
+# fleet bot PR → 开发轨（dev_*）：门禁绿后 squash merge。
 # 不处理 Release PR（dev_* → master）；那条仍走 worker-release-auto-merge。
 #
 # Caller 须 needs 门禁（verify 或本仓 workflow-lint），且仅 pull_request → dev_* 时调用。

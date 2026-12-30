@@ -97,7 +97,7 @@ jobs:
             exit 1
           fi
           if ! [[ "$HEAD_REF" =~ ^dev_[0-9]+_[0-9]+_[0-9]+$ ]]; then
-            echo "::error::Refusing to auto-merge: head must be pure destin dev_X_Y_Z (got ${HEAD_REF})"
+            echo "::error::Refusing to auto-merge: head must be a pure dev_* branch (dev_X_Y_Z, got ${HEAD_REF})"
             exit 1
           fi
 

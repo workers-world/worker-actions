@@ -11,7 +11,7 @@ name: Worker CI
 #   - push 默认不跑 verify / workflow-lint；verify 仅在 pull_request（门禁）；push 仍跑 sync-lock，ensure 等其完成（#132）
 #   - #221 R7/R9：correctness_on_builds 时 GHA verify 跳过 check∥test（Builds build command）；npm ci 仍在 GHA（R9 回滚 R8）；builds-correctness-gate 自适应 poll（R11）
 #   - skip_workflow_lint（默认 true）/ skip_ai_review / Qodana 未启用时 job 级不启动（不跑 skip-ack 空 runner）
-#   - github-actions[bot]（lock-bot）跳过 lint/qodana/ai-review/ensure；fleet bot PR（fleet:ready 或 chore/bump-* / bot/* → dev_*）仍跑 verify，绿后 squash 合入 destin
+#   - github-actions[bot]（lock-bot）跳过 lint/qodana/ai-review/ensure；fleet bot PR（fleet:ready 或 chore/bump-* / bot/* → dev_*）仍跑 verify，绿后 squash 合入开发轨
 #
 # Caller（业务仓 .github/workflows/ci.yml）典型用法：
 #   permissions:
@@ -135,7 +135,7 @@ on:
 # 顶层兜底最小权限；各 job 自行显式声明
 permissions: {}
 
-# Release PR 与 destin push 分池 cancel，避免 push 噪声 cancel 已在排队的 PR run（#213）。
+# Release PR 与开发轨 push 分池 cancel，避免 push 噪声 cancel 已在排队的 PR run（#213）。
 # 二者仍共享 grokbot-box 槽位；降 enqueue（push admission）+ 托管 runner 分流才是主 ROI。
 concurrency:
   group: >-
@@ -163,14 +163,14 @@ jobs:
     outputs:
       release_track: ${{ steps.check.outputs.release_track }}
     steps:
-      - name: Classify branch as pure destin release track
+      - name: Classify branch as pure dev release track
         id: check
         env:
           BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
-          # Keep in sync with tools/lib/pure-destin-branch.mjs.
-          # GHA expressions have no matches(); bash =~ is the supported pure-destin gate.
+          # Keep in sync with tools/lib/pure-dev-branch.mjs.
+          # GHA expressions have no matches(); bash =~ is the supported pure-dev gate.
           if [[ "${BRANCH}" =~ ^dev_[0-9]+_[0-9]+_[0-9]+$ ]]; then
             echo "release_track=true" >> "$GITHUB_OUTPUT"
           else
@@ -546,8 +546,8 @@ jobs:
     # 须等 release-auto-merge：仅 verify 绿、merge 因 runner 失联失败时也要 rematch（lib-newbook-worker#105）。
     # 须等 ensure-release-pr：push 上 sync-master 后 runner 失联（strategy-monitor#110）原先不进 rematch。
     needs: [pure-destin-gate, workflow-lint, verify, qodana, builds-correctness-gate, ci-failure-comment, release-auto-merge, ensure-release-pr]
-    # Release PR / feature→destin PR：瞬时失联 rematch（勿绑 release_track，见 lib-newbook-worker#103）。
-    # push 纯 destin：ensure-release-pr failure 也评估（bot sync 推 tip 后常无第二次 CI）。
+    # Release PR / feature→开发轨 PR：瞬时失联 rematch（勿绑 release_track，见 lib-newbook-worker#103）。
+    # push 纯开发轨：ensure-release-pr failure 也评估（bot sync 推 tip 后常无第二次 CI）。
     if: |
       always() &&
       (

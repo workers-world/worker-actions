@@ -10,7 +10,7 @@ REPO="${REPO:?}"
 . "${ACTION_DIR}/remote-retry.sh"
 
 if ! [[ "$RELEASE_BRANCH" =~ ^dev_[0-9]+_[0-9]+_[0-9]+$ ]]; then
-  echo "Skip sync: release_branch must be pure destin dev_X_Y_Z (numeric segments only)"
+  echo "Skip sync: release_branch must be a pure dev_* branch (dev_X_Y_Z, numeric segments only)"
   echo "skipped=true" >> "$GITHUB_OUTPUT"
   exit 0
 fi
@@ -52,7 +52,7 @@ if ! git merge "origin/${MASTER_BRANCH}" -m "$merge_msg"; then
 
 \`worker-ensure-release-pr\` 在开 Release PR 前尝试将 \`${MASTER_BRANCH}\` 合并入当前 dev 分支，但存在冲突。
 
-**仅 \`package.json\` / lockfile（package-lock、pnpm-lock、yarn.lock 等）冲突** 时会自动保留 **destin（dev）** 侧 pin 并完成 merge；**其它文件** 冲突须在本分支上人工 merge/rebase \`${MASTER_BRANCH}\` 并解决后 push：
+**仅 \`package.json\` / lockfile（package-lock、pnpm-lock、yarn.lock 等）冲突** 时会自动保留 **开发轨（dev）** 侧 pin 并完成 merge；**其它文件** 冲突须在本分支上人工 merge/rebase \`${MASTER_BRANCH}\` 并解决后 push：
 
 ${conflict_list}
 
@@ -80,7 +80,7 @@ EOF
   done
   git commit --no-edit
   auto_resolved=true
-  echo "::notice::package/lock-only merge conflicts auto-resolved keeping destin (${RELEASE_BRANCH}) pins: ${conflict_files[*]}"
+  echo "::notice::package/lock-only merge conflicts auto-resolved keeping dev (${RELEASE_BRANCH}) pins: ${conflict_files[*]}"
 fi
 
 if [ "$auto_resolved" = "true" ]; then

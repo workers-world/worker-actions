@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Realign package-lock.json with package.json (destin pins). Same strategy as worker-sync-packages-lock.
+# Realign package-lock.json with package.json (dev pins). Same strategy as worker-sync-packages-lock.
 set -euo pipefail
 
 if [[ ! -f package.json ]]; then
@@ -35,5 +35,5 @@ if [ -e .npmrc ]; then
   git add .npmrc
 fi
 if ! git diff --cached --quiet; then
-  git commit -m "chore: realign package-lock after master merge (destin pins)"
+  git commit -m "chore: realign package-lock after master merge (dev pins)"
 fi

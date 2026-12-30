@@ -117,7 +117,7 @@ else
 - **Base branch**: \`${DEV_BRANCH}\`（dev；**不会**自动合入 \`master\`）
 - **Tracking**: ${ISSUE_REF}
 
-本 PR 由 [\`worker-dev-pin-align.yml\`](../blob/${DEV_BRANCH}/.github/workflows/worker-dev-pin-align.yml) 在检测到 dev 内层 \`@actions/v*\` 落后于最新 tag 时自动开/更新。workflow-lint 绿后自动 squash 合入 destin，无需人工审批。
+本 PR 由 [\`worker-dev-pin-align.yml\`](../blob/${DEV_BRANCH}/.github/workflows/worker-dev-pin-align.yml) 在检测到 dev 内层 \`@actions/v*\` 落后于最新 tag 时自动开/更新。workflow-lint 绿后自动 squash 合入开发轨，无需人工审批。
 
 ### 范围
 
