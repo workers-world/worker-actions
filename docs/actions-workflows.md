@@ -74,7 +74,7 @@ flowchart TB
 
 `worker-sync-default-dev-branch` 由业务仓 **独立** workflow 调用（与 `ci.yml` 无 `needs`）；verify 失败时仍可同步默认分支。
 
-> 本仓 `ci.yml` 对 fork PR 只跑无 secrets 的 `workflow-lint`；同仓 destin 回填/对齐 PR 在 lint 绿后由 `fleet-auto-merge` squash 合入。Release PR（dev → master）仍由人工开，见 [actions-releases.md](./actions-releases.md)。
+> 本仓 `ci.yml` 对 fork PR 只跑无 secrets 的 `workflow-lint`；同仓开发轨回填/对齐 PR 在 lint 绿后由 `fleet-auto-merge` squash 合入。Release PR（dev → master）仍由人工开，见 [actions-releases.md](./actions-releases.md)。
 
 ---
 
@@ -389,7 +389,7 @@ flowchart LR
 
 ### `worker-dev-pin-align.yml`
 
-dev（默认 `dev_*`）内层 nested pin 落后于最新 `actions/v*` 时，重写 Phase A 同款路径并开/更新 PR **base=dev**（WW-303 / #144）。触发：daily schedule、`push` → `dev_*`、annotated `actions/v*` tag `create`、`workflow_dispatch`（`dry_run`）。lint 绿后 squash 合入 destin（fleet catalog `dev-pin-align`）；**不**自动合 master。若 `chore/actions-bundle-*` bundle 回填 PR 已开则 **跳过**（与 `release-actions-bundle` Phase B 去重）。与 consumer bump 独立。
+dev（默认 `dev_*`）内层 nested pin 落后于最新 `actions/v*` 时，重写 Phase A 同款路径并开/更新 PR **base=dev**（WW-303 / #144）。触发：daily schedule、`push` → `dev_*`、annotated `actions/v*` tag `create`、`workflow_dispatch`（`dry_run`）。lint 绿后 squash 合入开发轨（fleet catalog `dev-pin-align`）；**不**自动合 master。若 `chore/actions-bundle-*` bundle 回填 PR 已开则 **跳过**（与 `release-actions-bundle` Phase B 去重）。与 consumer bump 独立。
 
 ---
 

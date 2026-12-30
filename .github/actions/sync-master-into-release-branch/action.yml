@@ -1,7 +1,7 @@
 name: Sync master into release branch (ensure-release-pr)
 description: >-
   Merge master into dev_* before Release PR. Auto-resolves package.json / lock-only conflicts
-  keeping destin (ours). Realigns package-lock with destin package.json when needed.
+  keeping dev (ours). Realigns package-lock with dev package.json when needed.
 
 inputs:
   release_branch:

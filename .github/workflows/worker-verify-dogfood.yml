@@ -6,7 +6,7 @@ name: Worker verify (dogfood)
 # Caller 典型用法（sync-lock 已内置；promote 默认 false，日常走 Release PR）：
 #   permissions: { contents: write, packages: read }  # promote=true 时 contents 可降为 {}（写走 PAT）
 # 本仓 dogfood：ci-verify-dogfood 用 $/ 调用本 workflow；sync-lock 为 runs-on job（勿再嵌套 workflow_call，否则 startup_failure）。
-#   uses: workers-world/worker-actions/.github/workflows/worker-verify.yml@actions/v0.2.90
+#   uses: workers-world/worker-actions/.github/workflows/worker-verify.yml@actions/v0.2.91
 #   with:
 #     sync_packages_lock: true   # push dev_* 时按 package.json 刷新 lock 并提交
 #     run_verify: true           # false：仅 sync-lock（push 默认；门禁在 PR）
@@ -114,13 +114,13 @@ jobs:
       - name: Mint GitHub App token
         id: bot-token
         if: env.HEAL_LOCK == 'true' && inputs.bot == 'app'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.RELEASE_BOT_APP_ID || secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           permission-contents: write
 
-      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.90
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.91
         with:
           fetch-depth: ${{ env.HEAL_LOCK == 'true' && '0' || '1' }}
           ref: ${{ github.event_name == 'pull_request' && (env.HEAL_LOCK == 'true' && format('refs/heads/{0}', github.event.pull_request.head.ref) || github.event.pull_request.head.sha) || github.ref }}
@@ -163,7 +163,11 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json .npmrc
+          git add package-lock.json
+          # 无 @workers-world/* 依赖的消费仓可能没有 .npmrc
+          if [ -e .npmrc ]; then
+            git add .npmrc
+          fi
           if git diff --cached --quiet; then
             echo "package-lock 与 remote 一致，无需提交"
             exit 0
@@ -242,7 +246,7 @@ jobs:
       SYNC_LOCK_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}
       VERIFY_ON_SELF_HOSTED: ${{ github.event.repository.private && vars.GHA_RUNNER != '' && 'true' || 'false' }}
     steps:
-      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.90
+      - uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.91
         with:
           fetch-depth: 1
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}

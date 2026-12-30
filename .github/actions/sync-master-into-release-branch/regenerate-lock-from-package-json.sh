@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Realign package-lock.json with package.json (destin pins). Same strategy as worker-sync-packages-lock.
+# Realign package-lock.json with package.json (dev pins). Same strategy as worker-sync-packages-lock.
 set -euo pipefail
 
 if [[ ! -f package.json ]]; then
@@ -29,7 +29,11 @@ fi
 
 node "$refresh_script"
 
-git add package-lock.json .npmrc 2>/dev/null || git add package-lock.json
+git add package-lock.json
+# 无 @workers-world/* 依赖的消费仓可能没有 .npmrc
+if [ -e .npmrc ]; then
+  git add .npmrc
+fi
 if ! git diff --cached --quiet; then
-  git commit -m "chore: realign package-lock after master merge (destin pins)"
+  git commit -m "chore: realign package-lock after master merge (dev pins)"
 fi

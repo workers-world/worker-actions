@@ -258,7 +258,7 @@ test('worker-ci ensure-release-pr pin resolves ensure workflow with compare retr
   assert.match(ensure, /gh_api_jq|timeout 60 gh api/, 'ensure pin must include compare retry');
 });
 
-test('worker-ci rematch covers feature→destin as well as Release PR→master', () => {
+test('worker-ci rematch covers feature→开发轨 as well as Release PR→master', () => {
   const wf = fs.readFileSync(path.join(root, '.github/workflows/worker-ci.yml'), 'utf8');
   const block = wf.match(/ci-transient-rematch:[\s\S]*?(?=\n  [a-z]|\n*$)/);
   assert.ok(block, 'expected ci-transient-rematch job block');
