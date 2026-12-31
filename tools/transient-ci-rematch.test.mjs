@@ -312,8 +312,10 @@ test('ensure-release-pr times out hung gh pr create and recovers if PR exists', 
     path.join(root, '.github/workflows/worker-ensure-release-pr.yml'),
     'utf8',
   );
-  assert.match(wf, /timeout 180 gh pr create/);
+  assert.match(wf, /timeout -k 10 180 gh pr create/);
   assert.match(wf, /treating as success/);
+  assert.match(wf, /merged_pr_for_head/);
+  assert.match(wf, /release_already_landed/);
 });
 
 test('ci-transient-rematch dogfood is a thin workflow_run caller', () => {
