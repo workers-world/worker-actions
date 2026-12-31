@@ -11,7 +11,7 @@ name: Worker ensure release PR
 # Caller（push job）：
 #   if: worker-ci pure-destin-gate release_track + push（勿仅用 startsWith dev_）
 #   permissions: {}   # 建 PR 走 PAT，勿 contents/pull-requests
-#   uses: workers-world/worker-actions/.github/workflows/worker-ensure-release-pr.yml@actions/v0.2.91
+#   uses: workers-world/worker-actions/.github/workflows/worker-ensure-release-pr.yml@actions/v0.2.92
 #   secrets: inherit   # 或显式映射 workflow_call.secrets（GHA_TOKEN、RELEASE_BOT_*）
 #   with:
 #     release_branch: ${{ github.ref_name }}
@@ -256,7 +256,7 @@ jobs:
 
       - name: Checkout release branch
         if: steps.preflight.outputs.short_circuit != 'true' && (steps.preflight.outputs.needs_sync == 'true' || inputs.skip_lock_precheck != true)
-        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.91
+        uses: workers-world/worker-actions/.github/actions/checkout-with-transient-retry@actions/v0.2.92
         with:
           fetch-depth: 0
           ref: ${{ inputs.release_branch }}
@@ -265,7 +265,7 @@ jobs:
       - name: Require package-lock in sync before release PR
         if: steps.preflight.outputs.short_circuit != 'true' && inputs.skip_lock_precheck != true
         # 跨仓 workflow_call 时 uses: ./ 解析到 caller 仓；见 docs/actions-releases.md
-        uses: workers-world/worker-actions/.github/actions/package-lock-in-sync@actions/v0.2.91
+        uses: workers-world/worker-actions/.github/actions/package-lock-in-sync@actions/v0.2.92
         id: lock_gate
         with:
           skip_dry_run: "true"
@@ -281,7 +281,7 @@ jobs:
         id: sync-master
         if: steps.preflight.outputs.short_circuit != 'true' && steps.preflight.outputs.needs_sync == 'true'
         # 跨仓 workflow_call 时 uses: ./ 解析到 caller 仓；见 docs/actions-releases.md
-        uses: workers-world/worker-actions/.github/actions/sync-master-into-release-branch@actions/v0.2.91
+        uses: workers-world/worker-actions/.github/actions/sync-master-into-release-branch@actions/v0.2.92
         with:
           release_branch: ${{ inputs.release_branch }}
           master_branch: ${{ inputs.master_branch }}
@@ -313,36 +313,84 @@ jobs:
             echo "pr_number=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          existing="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
-          if [ -n "$existing" ]; then
-            echo "Release PR already open: #${existing}"
-            echo "pr_number=${existing}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          gh_api_jq() {
-            local path="$1" jq_expr="$2"
+          gh_retry() {
             local attempt=1
             local out=""
             local errf
             errf="$(mktemp)"
             while true; do
-              if out="$(timeout 60 gh api "$path" --jq "$jq_expr" 2>"$errf")"; then
+              if out="$("$@" 2>"$errf")"; then
                 rm -f "$errf"
                 printf '%s' "$out"
                 return 0
               fi
               if [ "$attempt" -ge 3 ]; then
-                echo "::error::gh api ${path} failed after ${attempt} attempts:" >&2
+                echo "::error::$* failed after ${attempt} attempts:" >&2
                 cat "$errf" >&2 || true
                 rm -f "$errf"
                 return 1
               fi
-              echo "::warning::gh api ${path} attempt ${attempt} failed; retrying…" >&2
+              echo "::warning::$* attempt ${attempt} failed; retrying…" >&2
               cat "$errf" >&2 || true
               sleep $((attempt * 5))
               attempt=$((attempt + 1))
             done
           }
+          gh_api_jq() {
+            local path="$1" jq_expr="$2"
+            gh_retry timeout -k 5 60 gh api "$path" --jq "$jq_expr"
+          }
+          gh_pr_list_json() {
+            local state="$1" json_fields="$2"
+            gh_retry timeout -k 5 60 gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state "$state" --limit 100 --json "$json_fields"
+          }
+          recover_after_pr_create() {
+            local open_json="" merged_json="" open_number="" merged_number="" release_head="" ahead_now=""
+            set +e
+            open_json="$(gh_pr_list_json open 'number')"
+            set -e
+            if [ -n "${open_json}" ]; then
+              open_number="$(printf '%s' "${open_json}" | jq -r '.[0].number // empty')"
+            fi
+            if [ -n "${open_number}" ]; then
+              echo "::notice::Release PR #${open_number} is open after gh pr create hung/failed — treating as success"
+              echo "pr_number=${open_number}" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            set +e
+            release_head="$(gh_api_jq "repos/${REPO}/commits/${RELEASE_BRANCH}" '.sha')"
+            merged_json="$(gh_pr_list_json merged 'number,headRefOid')"
+            set -e
+            if [ -n "${release_head}" ] && [ -n "${merged_json}" ]; then
+              merged_number="$(printf '%s' "${merged_json}" | jq -r --arg sha "${release_head}" '[.[] | select((.headRefOid // "" | ascii_downcase) == ($sha | ascii_downcase))][0].number // empty')"
+            fi
+            if [ -n "${merged_number}" ]; then
+              echo "::notice::Release PR #${merged_number} already merged for head ${release_head} — treating as success (merged_pr_for_head)"
+              echo "pr_number=${merged_number}" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            set +e
+            ahead_now="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.ahead_by')"
+            set -e
+            if [ "${ahead_now}" = "0" ]; then
+              echo "::notice::${RELEASE_BRANCH} already contained in ${MASTER_BRANCH} after gh pr create hung/failed — treating as success (release_already_landed)"
+              echo "pr_number=" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            return 1
+          }
+          existing=""
+          set +e
+          existing_json="$(gh_pr_list_json open 'number')"
+          set -e
+          if [ -n "${existing_json}" ]; then
+            existing="$(printf '%s' "${existing_json}" | jq -r '.[0].number // empty')"
+          fi
+          if [ -n "$existing" ]; then
+            echo "Release PR already open: #${existing}"
+            echo "pr_number=${existing}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ahead_by="$(gh_api_jq "repos/${REPO}/compare/${MASTER_BRANCH}...${RELEASE_BRANCH}" '.ahead_by')"
           if [ "${ahead_by}" = "0" ]; then
             echo "Skip: no commits on ${RELEASE_BRANCH} ahead of ${MASTER_BRANCH} (nothing to release)"
@@ -358,9 +406,10 @@ jobs:
             TITLE_SUFFIX=" (${DEV_PACKAGE_VERSION})"
           fi
           pr_create_err="$(mktemp)"
-          # timeout：gh 偶发在 GraphQL 已成功建 PR 后挂起；失联/挂起时先查是否已有 open PR（strategy-monitor#110）
+          # timeout -k：gh 偶发在 GraphQL 已成功建 PR 后挂起；SIGTERM 不够时再 SIGKILL，避免空等 TCP 超时。
+          # 失联/挂起时先查 open PR，再查当前 head 已 merged 的 Release，最后看 compare ahead_by（advisor-worker#222）。
           set +e
-          timeout 180 gh pr create --repo "$REPO" \
+          timeout -k 10 180 gh pr create --repo "$REPO" \
             --base "$MASTER_BRANCH" \
             --head "$RELEASE_BRANCH" \
             --title "${PR_TITLE_PREFIX} ${RELEASE_BRANCH} → ${MASTER_BRANCH}${TITLE_SUFFIX}" \
@@ -384,17 +433,25 @@ jobs:
               echo "pr_number=" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            raced="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
-            if [ -n "${raced}" ]; then
-              echo "::notice::gh pr create failed/timed out (rc=${create_rc}) but open Release PR #${raced} exists — treating as success"
-              echo "pr_number=${raced}" >> "$GITHUB_OUTPUT"
+            if recover_after_pr_create; then
+              echo "::notice::gh pr create failed/timed out (rc=${create_rc}) but Release PR state recovered — treating as success"
               exit 0
             fi
             cat "${pr_create_err}" >&2
             exit 1
           fi
-          new="$(gh pr list --repo "$REPO" --head "$RELEASE_BRANCH" --base "$MASTER_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          new=""
+          set +e
+          new_json="$(gh_pr_list_json open 'number')"
+          set -e
+          if [ -n "${new_json}" ]; then
+            new="$(printf '%s' "${new_json}" | jq -r '.[0].number // empty')"
+          fi
           if [ -z "$new" ]; then
+            if recover_after_pr_create; then
+              echo "::notice::PR 创建后未能解析 open number，但 Release 状态已恢复 — treating as success"
+              exit 0
+            fi
             echo "::error::PR 创建后未能解析 number（head=${RELEASE_BRANCH} base=${MASTER_BRANCH}）"
             exit 1
           fi

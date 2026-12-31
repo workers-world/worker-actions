@@ -64,6 +64,14 @@ test('classify GH API compare connection timed out (log) → rematch candidate',
   assert.equal(r.veto, null);
 });
 
+test('classify GraphQL POST connection timed out (log) → rematch candidate', () => {
+  const text =
+    'Post "https://api.github.com/graphql": read tcp 172.30.0.2:50726->198.18.128.2:443: read: connection timed out\n';
+  const r = classifyFailureText(text);
+  assert.equal(r.rematchCandidate?.id, 'ci.infra.github.api_connection_timeout');
+  assert.equal(r.veto, null);
+});
+
 test('classify git GnuTLS transport failure (log) → rematch candidate', () => {
   const text =
     "fatal: unable to access 'https://github.com/workers-world/advisor-worker/': GnuTLS recv error (-110): The TLS connection was non-properly terminated.\n";
